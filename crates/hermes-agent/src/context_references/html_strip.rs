@@ -42,28 +42,42 @@ fn skip_comment(bytes: &[u8], start: usize) -> usize {
 
 #[derive(Clone, Copy)]
 enum AttrState {
-    Outside,
+    TagName,
+    BeforeName,
+    Name,
     BeforeValue,
     Unquoted,
     Quoted(u8),
 }
 
-/// Tag scan following the HTML tokenizer's attribute states, so `=` and quotes
-/// inside an unquoted value stay literal (`<p data-x=a='b>` ends at `>`).
+/// Tag scan following the HTML tokenizer's tag and attribute states: only an
+/// `=` after an attribute name starts a value, and `=` or quotes inside an
+/// unquoted value or a name stay literal (`<p data-x=a='b>` ends at `>`).
 fn skip_tag(bytes: &[u8], start: usize) -> (usize, bool) {
-    let mut state = AttrState::Outside;
+    let mut state = AttrState::TagName;
     for (j, &ch) in bytes.iter().enumerate().skip(start + 1) {
-        state = match (state, ch) {
-            (AttrState::Quoted(q), _) if ch == q => AttrState::Outside,
-            (AttrState::Quoted(_), _) => state,
-            (_, b'>') => return (j + 1, true),
-            (AttrState::BeforeValue, b'"' | b'\'') => AttrState::Quoted(ch),
-            (AttrState::BeforeValue | AttrState::Unquoted, _) if !is_html_ws(ch) => {
-                AttrState::Unquoted
-            }
-            (AttrState::BeforeValue, _) => state,
-            (AttrState::Outside, b'=') => AttrState::BeforeValue,
-            _ => AttrState::Outside,
+        let ws = is_html_ws(ch);
+        state = match state {
+            AttrState::Quoted(q) if ch == q => AttrState::BeforeName,
+            AttrState::Quoted(_) => state,
+            _ if ch == b'>' => return (j + 1, true),
+            AttrState::TagName | AttrState::BeforeName if ws || ch == b'/' => AttrState::BeforeName,
+            AttrState::TagName => state,
+            AttrState::BeforeName => AttrState::Name,
+            // Whitespace after a name keeps the next `=` assigning to it.
+            AttrState::Name if ws => state,
+            AttrState::Name => match ch {
+                b'=' => AttrState::BeforeValue,
+                b'/' => AttrState::BeforeName,
+                _ => state,
+            },
+            AttrState::BeforeValue => match ch {
+                b'"' | b'\'' => AttrState::Quoted(ch),
+                _ if ws => state,
+                _ => AttrState::Unquoted,
+            },
+            AttrState::Unquoted if ws => AttrState::BeforeName,
+            AttrState::Unquoted => state,
         };
     }
     (bytes.len(), false)
