@@ -773,6 +773,7 @@ impl CronScheduler {
         job.normalize_paths().map_err(CronError::InvalidJob)?;
         // Validate
         job.validate().map_err(CronError::InvalidJob)?;
+        crate::lifecycle_guard::check_job(&job)?;
 
         // Generate UUID if empty
         if job.id.is_empty() {

@@ -1,0 +1,340 @@
+//! Lifecycle patterns, shell tokenizing and the job entry point.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::shell::{
+    command_segments, executable_name, executed_command_index, expand_candidate_path,
+    physical_lines, referenced_scripts, resolved_or_nothing, shell_command_payloads, shlex_tokens,
+    split_segments,
+};
+use super::walk::{Limits, DEFAULT_LIMITS};
+use super::*;
+
+fn scan(command: &str) -> (bool, Option<String>) {
+    scan_gateway_lifecycle(command, None, DEFAULT_LIMITS)
+}
+
+fn words(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| item.to_string()).collect()
+}
+
+fn check(
+    prompt: &str,
+    script: Option<&str>,
+    workdir: Option<&Path>,
+    home: &Path,
+) -> Result<(), String> {
+    let workdir = workdir.map(|dir| dir.to_string_lossy().into_owned());
+    check_gateway_lifecycle(prompt, script, workdir.as_deref(), home, DEFAULT_LIMITS)
+}
+
+/// A path with forward slashes, which the POSIX tokenizer reads the same on every platform.
+fn posix(path: &Path) -> String {
+    path.display().to_string().replace('\\', "/")
+}
+
+#[test]
+fn gateway_lifecycle_commands_are_blocked() {
+    for command in [
+        "hermes gateway restart",
+        "reformed gateway stop",
+        "HERMES.EXE gateway uninstall",
+        "echo hi; reformed.cmd gateway restart",
+        "x=$(hermes gateway stop)",
+        "launchctl kickstart -k gui/501/ai.hermes.gateway",
+        "launchctl bootout gui/501/com.reformed_agent.gateway",
+        "launchctl unload ~/Library/LaunchAgents/com.hermes_agent_ultra.gateway.plist",
+        "systemctl --user restart hermes-gateway",
+        "systemctl stop reformed-gateway.service",
+        "pkill -f 'hermes gateway run'",
+        "taskkill /F /FI \"WINDOWTITLE eq gateway\" /IM reformed.exe",
+        "launchctl kick\"start\" gui/501/ai.hermes.gateway",
+        "launchctl kick\\start gui/501/ai.hermes.gateway",
+        "subprocess.run([\"launchctl\",\"bootout\",\"gui/501/ai.hermes.gateway\"])",
+        "launchctl \\\n    kickstart gui/501/ai.hermes.gateway",
+        "label=ai.hermes.gateway; launchctl bootout \"gui/501/$label\"",
+        "launchctl submit -l com.example.helper -- /tmp/helper.sh",
+        "sudo launchctl bootstrap gui/501 /tmp/helper.plist",
+        "grep 'hermes gateway restart' notes.txt | bash",
+        "grep \"$(hermes gateway restart)\" notes.txt",
+        "sqlite3 state.db .shell 'hermes gateway restart'",
+        "grep 'hermes gateway restart",
+    ] {
+        assert_eq!(scan(command), (true, None), "{command}");
+    }
+}
+
+#[test]
+fn prose_starts_and_data_arguments_are_allowed() {
+    for command in [
+        "Summarise the gateway logs and say whether hermes restarted overnight",
+        "hermes gateway start",
+        "hermes gateway status",
+        "cat /docs/hermes gateway restart-notes.md",
+        "launchctl kickstart gui/501/com.example.other",
+        "launchctl list",
+        "grep 'hermes gateway restart' notes.txt; echo done",
+        "sqlite3 state.db \"select 'systemctl restart hermes-gateway'\"",
+        "skill install hermes gateway",
+        "bash -c 'echo hi'",
+        "",
+    ] {
+        assert_eq!(scan(command), (false, None), "{command}");
+    }
+}
+
+#[test]
+fn tokenizer_reads_quotes_escapes_comments_and_operators_as_posix_shlex() {
+    let tokens = shlex_tokens;
+    assert_eq!(
+        tokens("a;b&&c|(d)"),
+        Ok(words(&["a", ";", "b", "&&", "c", "|(", "d", ")"]))
+    );
+    assert_eq!(
+        tokens(r#"say "a\"b\\c\d" 'e\f' '' x\ y"#),
+        Ok(words(&["say", r#"a"b\c\d"#, r"e\f", "", "x y"]))
+    );
+    assert_eq!(tokens("echo a#b c"), Ok(words(&["echo", "a"])));
+    assert_eq!(tokens("a;#c\nd"), Ok(words(&["a", ";", "d"])));
+    assert_eq!(tokens("x;'y'"), Ok(words(&["x", ";", "y"])));
+    assert_eq!(tokens("x;\\y"), Ok(words(&["x", ";", "y"])));
+    assert_eq!(tokens("# only a comment"), Ok(vec![]));
+    assert_eq!(tokens("open 'x"), Err(()));
+    assert_eq!(tokens("trailing \\"), Err(()));
+    assert_eq!(tokens("cat >f<<x"), Ok(words(&["cat", ">f<<x"])));
+}
+
+#[test]
+fn segments_split_on_operators_and_fall_back_per_physical_line() {
+    let tokens = words(&["a", "&&", "b", "c", ";"]);
+    assert_eq!(
+        split_segments(tokens.clone(), false),
+        [words(&["a"]), words(&["b", "c"])]
+    );
+    assert_eq!(
+        split_segments(tokens, true),
+        [
+            words(&["a"]),
+            words(&["&&"]),
+            words(&["b", "c"]),
+            words(&[";"])
+        ]
+    );
+    assert_eq!(command_segments("echo 'x\nls -la"), [words(&["ls", "-la"])]);
+    assert_eq!(
+        command_segments("echo \"a\nb\" && ls \\\n-l"),
+        [words(&["echo", "a\nb"]), words(&["ls", "-l"])]
+    );
+    assert_eq!(physical_lines("a\r\nb\rc\u{2028}d\n"), ["a", "b", "c", "d"]);
+    assert_eq!(physical_lines("\n"), [""]);
+}
+
+#[test]
+fn wrappers_and_assignments_are_peeled_to_the_command_they_run() {
+    let index = |line: &str| executed_command_index(&command_segments(line)[0]);
+    assert_eq!(
+        index("sudo -u root env FOO=1 nice -n 5 timeout -s 9 60 bash x.sh"),
+        Some(12)
+    );
+    assert_eq!(index("env -- bash x.sh"), Some(2));
+    assert_eq!(index("FOO=1 BAR=2"), None);
+    assert_eq!(index("sudo -u root"), None);
+    assert_eq!(index(&"nohup ".repeat(9)), Some(8));
+    assert_eq!(executable_name("/usr/bin/env"), "env");
+    assert_eq!(executable_name("."), ".");
+    assert_eq!(executable_name("/"), "/");
+}
+
+#[test]
+fn referenced_scripts_and_payloads_follow_what_a_segment_runs() {
+    let cwd = Path::new("/work");
+    let refs = |line: &str| referenced_scripts(line, Some(cwd));
+    assert_eq!(
+        refs(". ./a.sh; source b"),
+        [(cwd.join("./a.sh"), true), (cwd.join("b"), true)]
+    );
+    assert_eq!(
+        refs("bash -o pipefail -x -- run"),
+        [(cwd.join("run"), true)]
+    );
+    assert_eq!(refs("sudo bash ./x"), [(cwd.join("./x"), true)]);
+    assert_eq!(
+        refs("./tool --flag; x.zsh"),
+        [(cwd.join("./tool"), false), (cwd.join("x.zsh"), false)]
+    );
+    for line in [
+        "source",
+        "bash -c 'echo'",
+        "bash -x",
+        "ls -la",
+        "/",
+        "FOO=1",
+        "source 'a\0b'",
+    ] {
+        assert!(refs(line).is_empty(), "{line}");
+    }
+    assert_eq!(
+        shell_command_payloads("env -S 'bash ./x.sh'; env --split-string=y; su -c 'id' root; bash -c 'echo hi'; sudo; FOO=1; ls -c x; env -S"),
+        ["bash ./x.sh", "y", "id", "echo hi"]
+    );
+}
+
+#[test]
+fn candidate_paths_expand_home_and_anchor_relative_names() {
+    let home = hermes_config::user_home_dir();
+    assert_eq!(expand_candidate_path("~"), Some(home.clone()));
+    assert_eq!(expand_candidate_path("~/bin/x"), Some(home.join("bin/x")));
+    assert_eq!(
+        expand_candidate_path("~user/x"),
+        Some(PathBuf::from("~user/x"))
+    );
+    assert_eq!(expand_candidate_path(""), None);
+    assert_eq!(expand_candidate_path("a\0b"), None);
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(resolved_or_nothing("rel", None), Some(cwd.join("rel")));
+}
+
+#[test]
+fn check_job_refuses_a_lifecycle_prompt_with_the_upstream_message() {
+    let job = CronJob::new("0 * * * *", "Run `hermes gateway restart` now");
+    match check_job(&job) {
+        Err(CronError::InvalidJob(message)) => assert_eq!(message, BLOCKED_MESSAGE),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(check_job(&CronJob::new("0 * * * *", "Summarise the inbox")).is_ok());
+}
+
+#[test]
+fn job_scripts_are_read_from_the_scripts_directory_or_scanned_inline() {
+    let home = tempfile::tempdir().unwrap();
+    let scripts = home.path().join("scripts");
+    fs::create_dir(&scripts).unwrap();
+    fs::write(
+        scripts.join("bounce.sh"),
+        "systemctl --user restart hermes-gateway\n",
+    )
+    .unwrap();
+    fs::write(scripts.join("ok.sh"), "echo fine\n").unwrap();
+    fs::write(scripts.join("empty.sh"), "").unwrap();
+    fs::write(scripts.join("tool"), b"\x7fELF\x02hermes gateway restart").unwrap();
+    fs::write(scripts.join("restart.sh"), "hermes gateway restart\n").unwrap();
+    let home = home.path();
+
+    assert_eq!(
+        check("", Some("bounce.sh"), None, home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+    assert_eq!(
+        check("", Some(&posix(&scripts.join("bounce.sh"))), None, home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+    assert_eq!(check("Report", Some("ok.sh"), None, home), Ok(()));
+    assert_eq!(check("Report", Some("empty.sh"), None, home), Ok(()));
+    assert_eq!(check("Report", Some("tool"), None, home), Ok(()));
+    assert_eq!(check("Report", Some("  "), None, home), Ok(()));
+    // Inline script text runs in the job's working directory.
+    assert_eq!(
+        check("", Some("reformed gateway stop"), None, home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+    assert_eq!(
+        check("", Some("bash ./restart.sh"), Some(&scripts), home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+    // The prompt and the script are scanned together.
+    assert_eq!(
+        check("hermes gateway", Some("echo restart"), None, home),
+        Ok(())
+    );
+    assert_eq!(
+        check("launchctl kickstart", Some("ai.hermes.gateway"), None, home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+}
+
+#[test]
+fn python_job_scripts_get_the_direct_scan_under_the_budget() {
+    let home = tempfile::tempdir().unwrap();
+    let scripts = home.path().join("scripts");
+    fs::create_dir(&scripts).unwrap();
+    // A data path the shell walk would take for a command is not read for a Python script.
+    fs::write(
+        scripts.join("big.sh"),
+        "x".repeat(super::walk::MAX_REFERENCED_SCRIPT_BYTES + 1),
+    )
+    .unwrap();
+    fs::write(
+        scripts.join("report.py"),
+        "import os\nos.path.exists('./big.sh')\n",
+    )
+    .unwrap();
+    fs::write(
+        scripts.join("bounce.py"),
+        "import os\nos.system('hermes gateway restart')\n",
+    )
+    .unwrap();
+    fs::write(scripts.join("small.py"), "x = 1\n").unwrap();
+    fs::write(
+        scripts.join("long.py"),
+        format!("x = 1\n{}\n", "y".repeat(40)),
+    )
+    .unwrap();
+    let home = home.path();
+
+    assert_eq!(check("Report", Some("report.py"), None, home), Ok(()));
+    assert_eq!(
+        check("", Some("bounce.py"), None, home),
+        Err(BLOCKED_MESSAGE.into())
+    );
+    let limits = Limits {
+        line_bytes: 16,
+        ..DEFAULT_LIMITS
+    };
+    assert_eq!(
+        check_gateway_lifecycle("Report", Some("small.py"), None, home, limits),
+        Ok(())
+    );
+    let refused =
+        check_gateway_lifecycle("Report", Some("long.py"), None, home, limits).unwrap_err();
+    assert!(
+        refused.contains("the scan budget was exhausted (text at depth 0)"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn unscannable_job_scripts_are_refused_with_the_reason() {
+    let home = tempfile::tempdir().unwrap();
+    let scripts = home.path().join("scripts");
+    fs::create_dir(&scripts).unwrap();
+    fs::write(
+        scripts.join("big.sh"),
+        "x".repeat(super::walk::MAX_REFERENCED_SCRIPT_BYTES + 1),
+    )
+    .unwrap();
+    let cloud = home.path().join("Library").join("CloudStorage");
+    fs::create_dir_all(&cloud).unwrap();
+    fs::write(cloud.join("job.sh"), "echo hi\n").unwrap();
+    let home = home.path();
+
+    let refused = check("", Some("big.sh"), None, home).unwrap_err();
+    assert!(
+        refused.starts_with("Blocked: the lifecycle guard could not scan this cron job"),
+        "{refused}"
+    );
+    assert!(refused.contains(super::walk::REASON_SIZE), "{refused}");
+    assert_eq!(
+        check("", Some(&posix(&cloud.join("job.sh"))), None, home),
+        Err(CLOUD_SCRIPT_MESSAGE.into())
+    );
+    let limits = Limits {
+        bytes: 8,
+        ..DEFAULT_LIMITS
+    };
+    let refused = check_gateway_lifecycle("echo 123456789", None, None, home, limits).unwrap_err();
+    assert!(
+        refused.contains("the scan budget was exhausted (text at depth 0)"),
+        "{refused}"
+    );
+}
