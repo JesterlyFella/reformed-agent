@@ -384,3 +384,23 @@ fn sanitize_html_handles_quoted_attributes_bare_lt_unclosed_tags_and_utf8() {
         assert_eq!(sanitize_html_to_text(html), expected);
     }
 }
+
+#[test]
+fn sanitize_html_keeps_unquoted_values_literal_and_ends_bogus_comments_at_first_gt() {
+    for (html, expected) in [
+        ("<p data-x=a='b>ok</p>", "ok"),
+        ("<p data-x=a=b c=\"d>e\">ok</p>", "ok"),
+        ("<p a=x\"y>ok</p>", "ok"),
+        ("<p a= \"x>y\">ok</p>", "ok"),
+        ("<p a==\"b>ok</p>", "ok"),
+        ("<?x a=\">ok", "ok"),
+        ("<!x a='>ok", "ok"),
+        ("<![CDATA[ x ]]>ok", "ok"),
+        ("</ a=\">ok", "ok"),
+        ("</>ok", "ok"),
+        ("kept<!", "kept"),
+        ("kept </", "kept"),
+    ] {
+        assert_eq!(sanitize_html_to_text(html), expected, "input: {html}");
+    }
+}

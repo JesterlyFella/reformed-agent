@@ -40,29 +40,50 @@ fn skip_comment(bytes: &[u8], start: usize) -> usize {
     bytes.len()
 }
 
+#[derive(Clone, Copy)]
+enum AttrState {
+    Outside,
+    BeforeValue,
+    Unquoted,
+    Quoted(u8),
+}
+
+/// Tag scan following the HTML tokenizer's attribute states, so `=` and quotes
+/// inside an unquoted value stay literal (`<p data-x=a='b>` ends at `>`).
 fn skip_tag(bytes: &[u8], start: usize) -> (usize, bool) {
-    let mut j = start + 1;
-    let mut quote: Option<u8> = None;
-    let mut expect_val = false;
-    while j < bytes.len() {
-        let ch = bytes[j];
-        if let Some(q) = quote {
-            if ch == q {
-                quote = None;
+    let mut state = AttrState::Outside;
+    for (j, &ch) in bytes.iter().enumerate().skip(start + 1) {
+        state = match (state, ch) {
+            (AttrState::Quoted(q), _) if ch == q => AttrState::Outside,
+            (AttrState::Quoted(_), _) => state,
+            (_, b'>') => return (j + 1, true),
+            (AttrState::BeforeValue, b'"' | b'\'') => AttrState::Quoted(ch),
+            (AttrState::BeforeValue | AttrState::Unquoted, _) if !is_html_ws(ch) => {
+                AttrState::Unquoted
             }
-        } else if ch == b'>' {
-            return (j + 1, true);
-        } else if expect_val && matches!(ch, b'"' | b'\'') {
-            quote = Some(ch);
-            expect_val = false;
-        } else if ch == b'=' {
-            expect_val = true;
-        } else if !is_html_ws(ch) {
-            expect_val = false;
-        }
-        j += 1;
+            (AttrState::BeforeValue, _) => state,
+            (AttrState::Outside, b'=') => AttrState::BeforeValue,
+            _ => AttrState::Outside,
+        };
     }
     (bytes.len(), false)
+}
+
+/// `<!x`, `<?x` and `</` before a non-letter open a bogus comment, which ends at
+/// the first `>` with no quote handling.
+fn skip_bogus_comment(bytes: &[u8], start: usize) -> usize {
+    bytes[start..]
+        .iter()
+        .position(|&b| b == b'>')
+        .map_or(bytes.len(), |p| start + p + 1)
+}
+
+fn is_bogus_comment_start(after_lt: &[u8]) -> bool {
+    match after_lt {
+        [b'!' | b'?', ..] => true,
+        [b'/', rest @ ..] => !rest.first().is_some_and(u8::is_ascii_alphabetic),
+        _ => false,
+    }
 }
 
 fn skip_raw_text(bytes: &[u8], mut j: usize, tag: &[u8]) -> usize {
@@ -92,9 +113,11 @@ pub(super) fn strip_html_to_text(input: &str) -> String {
         }
         let next = if bytes[i..].starts_with(b"<!--") {
             skip_comment(bytes, i)
+        } else if is_bogus_comment_start(&bytes[i + 1..]) {
+            skip_bogus_comment(bytes, i)
         } else if bytes
             .get(i + 1)
-            .is_some_and(|&c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?'))
+            .is_some_and(|&c| c.is_ascii_alphabetic() || c == b'/')
         {
             let raw_tag = raw_text_tag(&bytes[i + 1..]);
             let (after_open, closed) = skip_tag(bytes, i);
