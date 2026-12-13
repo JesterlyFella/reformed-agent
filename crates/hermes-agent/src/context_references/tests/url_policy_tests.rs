@@ -399,6 +399,8 @@ fn sanitize_html_keeps_unquoted_values_literal_and_ends_bogus_comments_at_first_
         ("<p a b=\"c>d\">ok</p>", "ok"),
         ("<p a \"y>ok</p>", "ok"),
         ("<p a/=\"y>ok</p>", "ok"),
+        ("</p=\"x>ok</p>", "ok"),
+        ("<p>a</p =\"x\">ok", "a ok"),
         ("<?x a=\">ok", "ok"),
         ("<!x a='>ok", "ok"),
         ("<![CDATA[ x ]]>ok", "ok"),

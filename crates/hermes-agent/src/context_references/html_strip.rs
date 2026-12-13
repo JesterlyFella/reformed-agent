@@ -55,7 +55,9 @@ enum AttrState {
 /// unquoted value or a name stay literal (`<p data-x=a='b>` ends at `>`).
 fn skip_tag(bytes: &[u8], start: usize) -> (usize, bool) {
     let mut state = AttrState::TagName;
-    for (j, &ch) in bytes.iter().enumerate().skip(start + 1) {
+    // The `/` of an end tag belongs to `</`, not to the tag name.
+    let name_start = start + 1 + usize::from(bytes.get(start + 1) == Some(&b'/'));
+    for (j, &ch) in bytes.iter().enumerate().skip(name_start) {
         let ws = is_html_ws(ch);
         state = match state {
             AttrState::Quoted(q) if ch == q => AttrState::BeforeName,
