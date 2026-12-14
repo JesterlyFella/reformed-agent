@@ -43,6 +43,9 @@ export const deferred = [
   'developer-guide/trajectory-format',
   'getting-started/learning-path',
   'getting-started/nix-setup',
+  // install.sh picks the glibc linux-aarch64 archive, which cannot run on
+  // Android's bionic libc, and no CI job builds or tests the port on Android.
+  'getting-started/termux',
   'guides/automate-with-cron',
   'guides/automation-blueprints',
   'guides/aws-bedrock',
@@ -72,9 +75,7 @@ export const deferred = [
   'reference/faq',
   'reference/mcp-config-reference',
   'reference/model-catalog',
-  'reference/optional-skills-catalog',
   'reference/profile-commands',
-  'reference/skills-catalog',
   'reference/slash-commands',
   'reference/tools-reference',
   'reference/toolsets-reference',
@@ -148,6 +149,7 @@ export const deferred = [
   'user-guide/security',
   'user-guide/sessions',
   'user-guide/skills/godmode',
+  'user-guide/skills/google-workspace',
   'user-guide/tui',
   'user-guide/windows-wsl-quickstart',
 ];

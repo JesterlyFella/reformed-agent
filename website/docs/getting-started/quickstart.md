@@ -20,10 +20,6 @@ To build from source with Git and a Rust toolchain:
 cargo install --git https://github.com/yungSNAT/reformed-agent hermes-cli --locked --bin reformed
 ```
 
-:::tip Android / Termux
-On a phone, see the [Termux guide](./termux.md).
-:::
-
 If `reformed` is not found afterwards, open a new shell or add the install folder the installer printed to `PATH`.
 
 ## 2. Choose a provider

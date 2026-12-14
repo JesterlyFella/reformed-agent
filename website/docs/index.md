@@ -24,19 +24,7 @@ Much of the inherited Hermes Agent documentation is still being revised for Refo
 
 ## Install
 
-Linux and macOS (`x86_64`, `aarch64`):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
-bash install.sh
-```
-
-Windows (`x86_64`, PowerShell):
-
-```powershell
-irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
-.\install.ps1
-```
+For Linux and macOS (`x86_64`, `aarch64`) or Windows (`x86_64`), download an installer and check its checksum as shown in [Installer scripts](/getting-started/install-scripts), then run it.
 
 From source, with Git and a Rust toolchain:
 
@@ -44,7 +32,7 @@ From source, with Git and a Rust toolchain:
 cargo install --git https://github.com/yungSNAT/reformed-agent hermes-cli --locked --bin reformed
 ```
 
-The [installation guide](/getting-started/installation) covers Homebrew, the `.deb` and `.rpm` packages, the container image, signature checks and Termux.
+The [installation guide](/getting-started/installation) covers Homebrew, the `.deb` and `.rpm` packages, the container image and signature checks.
 
 ## What it does
 

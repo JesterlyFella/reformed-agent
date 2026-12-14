@@ -56,4 +56,22 @@ For `x86_64`, in PowerShell 7:
 
 The `.sha256` file comes from this site, as the script does, so it shows that the download is complete and matches the build; it does not show who published it. To check an installer from a fixed release instead, use the version-pinned commands in the [quickstart in the repository](https://github.com/yungSNAT/reformed-agent/blob/main/README_QUICKSTART.md), which compare it with the checksum recorded there for that release.
 
+The stronger check uses the release itself. Each release carries both installers and a `SHA256SUMS` that lists them, signed with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) by the release workflow. With cosign installed, in Bash, set `v` to a release tag:
+
+```bash
+v=v0.23.1
+base=https://github.com/yungSNAT/reformed-agent/releases/download/$v
+curl -fsSLO "$base/install.sh"
+curl -fsSLO "$base/SHA256SUMS"
+curl -fsSLO "$base/SHA256SUMS.sigstore.json"
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity "https://github.com/yungSNAT/reformed-agent/.github/workflows/release.yml@refs/tags/$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS &&
+  grep '  install.sh$' SHA256SUMS |
+  if command -v sha256sum >/dev/null; then sha256sum -c -; else shasum -a 256 -c -; fi &&
+  bash install.sh "$v"
+```
+
+For Windows, download `install.ps1` instead and compare its SHA-256 with its line in the verified `SHA256SUMS`.
+
 Each installer then downloads a release archive and verifies it before installing; [Installation](./installation.md) and the [README](https://github.com/yungSNAT/reformed-agent#install) describe those checks and the installers' options.

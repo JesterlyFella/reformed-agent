@@ -1,7 +1,7 @@
 ---
 sidebar_position: 2
 title: "Installation"
-description: "Install Reformed Agent on Linux, macOS, WSL2, or Android via Termux"
+description: "Install Reformed Agent on Linux, macOS, WSL2 or Windows"
 ---
 
 # Installation
@@ -12,24 +12,14 @@ The installers use a verified release archive from [GitHub Releases](https://git
 
 ### Linux / macOS / WSL2
 
-Prebuilt binaries cover `x86_64` and `aarch64`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
-bash install.sh
-```
+Prebuilt binaries cover `x86_64` and `aarch64`. Download `install.sh` and check its checksum as shown in [Installer scripts](./install-scripts.mdx#linux-macos-and-wsl2), then run it.
 
 The installer exposes one command, `reformed`. Set
 `INSTALL_LEGACY_ALIAS=true` to install the optional `hermes` alias.
 
 ### Windows
 
-Windows `x86_64`, in PowerShell:
-
-```powershell
-irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
-.\install.ps1
-```
+For Windows `x86_64`, download `install.ps1` and check its checksum as shown in [Installer scripts](./install-scripts.mdx#windows), then run it.
 
 ### Homebrew
 
@@ -59,15 +49,13 @@ Releases after v0.23.1 publish a Linux image for `amd64` and `arm64`. `<version>
 docker run --rm ghcr.io/yungsnat/reformed-agent:<version> --version
 ```
 
-### From a checkout (including Android/Termux)
+### From a checkout
 
 ```bash
 git clone https://github.com/yungSNAT/reformed-agent.git
 cd reformed-agent
 bash scripts/install.sh
 ```
-
-On Termux the installer detects the platform and installs into `$PREFIX/bin`; see [Android / Termux](./termux.md).
 
 The [README](https://github.com/yungSNAT/reformed-agent#install) describes how the installers verify each release with cosign and how to check build provenance, and covers the desktop app.
 
@@ -104,7 +92,6 @@ works only when run from a checkout with `cargo` on your PATH. It then:
 |---|---|
 | Per-user | `~/.local/bin/reformed` |
 | Root | `/usr/local/bin/reformed` |
-| Termux | `$PREFIX/bin/reformed` |
 
 The renamed release uses `~/.reformed-agent` for its default profile.
 Before an upgrade, set `HERMES_HOME` to the existing profile directory in
