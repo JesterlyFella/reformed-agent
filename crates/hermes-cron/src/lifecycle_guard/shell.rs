@@ -172,44 +172,6 @@ fn string_command_options(name: &str) -> &'static [&'static str] {
 /// Bound the wrapper walk: a pathological token run must not spin here.
 const MAX_PREFIX_PEELS: usize = 8;
 
-/// A bare `cat <<'EOF'` (quoted delimiter, nothing else on its line) only prints its body.
-static INERT_HEREDOC_OPENER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^\s*cat\s*<<(-?)\s*(?:'([^'\s]+)'|"([^"\s]+)"|\\(\S+))\s*$"#)
-        .expect("valid regex")
-});
-
-/// `text` with the bodies of inert heredocs blanked line for line, as upstream masks them. A body
-/// without its terminator line stays visible.
-pub(super) fn mask_inert_heredocs(text: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let mut masked = Vec::with_capacity(lines.len());
-    let mut at = 0;
-    while let Some(&line) = lines.get(at) {
-        masked.push(line);
-        at += 1;
-        let Some(found) = INERT_HEREDOC_OPENER.captures(line) else {
-            continue;
-        };
-        let delimiter = (2..=4)
-            .find_map(|group| found.get(group))
-            .map_or("", |d| d.as_str());
-        let closes = |body: &&str| {
-            let body = body.trim_end_matches('\r');
-            let body = if found[1].is_empty() {
-                body
-            } else {
-                body.trim_start_matches('\t')
-            };
-            body == delimiter
-        };
-        if let Some(length) = lines[at..].iter().position(closes) {
-            masked.extend(std::iter::repeat_n("", length));
-            at += length;
-        }
-    }
-    masked.join("\n")
-}
-
 static ENV_ASSIGNMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*=").expect("valid regex"));
 
