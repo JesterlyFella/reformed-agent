@@ -70,7 +70,9 @@ const config: Config = {
         ],
       } satisfies DocsOptions,
     ],
-    '@docusaurus/plugin-content-pages',
+    // No @docusaurus/plugin-content-pages: its only page, the Skills Hub in
+    // src/pages/skills, is left out until its index and install commands are
+    // checked against this port; see the docs-site inventory.
     isProd ? '@docusaurus/plugin-sitemap' : '@docusaurus/plugin-debug',
   ],
 
@@ -131,11 +133,6 @@ const config: Config = {
           label: 'Docs',
         },
         {
-          to: '/skills',
-          label: 'Skills',
-          position: 'left',
-        },
-        {
           href: 'https://github.com/yungSNAT/reformed-agent',
           label: 'GitHub',
           position: 'right',
@@ -158,7 +155,6 @@ const config: Config = {
           items: [
             { label: 'Issues', href: 'https://github.com/yungSNAT/reformed-agent/issues' },
             { label: 'Releases', href: 'https://github.com/yungSNAT/reformed-agent/releases' },
-            { label: 'Skills Hub', to: '/skills' },
           ],
         },
         {
@@ -169,7 +165,14 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Reformed Agent, a Rust port of <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> by Nous Research · MIT Licence · ${new Date().getFullYear()}`,
+      copyright: [
+        'Reformed Agent, a Rust port of <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>.',
+        'Copyright (c) 2026 Reformed Agent contributors',
+        'Copyright (c) 2026 Shea Winkler',
+        'Copyright (c) 2026 Lumio Research',
+        'Copyright (c) 2025 Nous Research',
+        '<a href="https://github.com/yungSNAT/reformed-agent/blob/main/LICENSE">MIT License</a> · <a href="https://github.com/yungSNAT/reformed-agent/blob/main/NOTICE">NOTICE</a>',
+      ].join('<br />'),
     },
     prism: {
       theme: prismThemes.github,
