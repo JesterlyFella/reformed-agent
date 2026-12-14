@@ -476,6 +476,7 @@ fn sqlite_files_and_device_paths_are_refused_without_being_read() {
     let dir = tempfile::tempdir().unwrap();
     let db = script(dir.path().join("cron_jobs.db"), "echo hi\n", None);
     let wal = script(dir.path().join("State.SQLITE3-wal"), "echo hi\n", None);
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut run = vec![
         format!("bash {}", posix(&db)),
         format!("bash {}", posix(&wal)),
