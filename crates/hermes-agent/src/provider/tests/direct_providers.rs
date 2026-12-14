@@ -256,6 +256,10 @@ fn auxiliary_gmi_and_xai_requests_carry_upstreams_user_agents() {
         user_agent("xai"),
         Some(format!("Hermes-Agent/{}", env!("CARGO_PKG_VERSION")))
     );
+    assert_eq!(
+        user_agent("together").as_deref(),
+        Some("HermesAgent (hermes-together-provider)")
+    );
     // Other profiles' request shaping stays off in the auxiliary chain.
     assert_eq!(user_agent("fireworks"), None);
 }
@@ -340,4 +344,27 @@ fn coreweave_and_together_pass_reasoning_through_unchanged() {
         let sent = direct_provider_body(profile, "m", Some(&extra));
         assert_eq!(sent["reasoning_effort"], "high", "{profile}");
     }
+}
+
+#[test]
+fn reka_sends_no_effort_to_a_model_that_declares_no_levels() {
+    use crate::provider_profiles::record_reka_reasoning_levels;
+    let extra = serde_json::json!({"reasoning_config": {"effort": "high"}});
+    let sent = |model: &str| direct_provider_body("reka", model, Some(&extra));
+    // Fixture model ids unique to this test: the record is process-wide.
+    record_reka_reasoning_levels("fixture-reka-no-levels", &[]);
+    record_reka_reasoning_levels("fixture-reka-unknown-levels", &["turbo"]);
+    record_reka_reasoning_levels("fixture-reka-levels", &["low", "high"]);
+    assert!(sent("fixture-reka-no-levels").get("reasoning_effort").is_none());
+    assert!(sent("fixture-reka-no-levels").get("reasoning").is_none());
+    assert!(sent("fixture-reka-unknown-levels")
+        .get("reasoning_effort")
+        .is_none());
+    assert_eq!(sent("fixture-reka-levels")["reasoning_effort"], "high");
+    // A later listing that declares levels lifts the rule.
+    record_reka_reasoning_levels("fixture-reka-unknown-levels", &["none"]);
+    assert_eq!(sent("fixture-reka-unknown-levels")["reasoning_effort"], "high");
+    // DeepInfra never consults Reka's record.
+    let deepinfra = direct_provider_body("deepinfra", "fixture-reka-no-levels", Some(&extra));
+    assert_eq!(deepinfra["reasoning_effort"], "high");
 }

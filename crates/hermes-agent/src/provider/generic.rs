@@ -608,7 +608,7 @@ impl GenericProvider {
             }
             // The Together provider plugin's profile sends its own User-Agent.
             Some("together") => {
-                req = req.header("User-Agent", "HermesAgent (hermes-together-provider)");
+                req = req.header("User-Agent", provider_profiles::TOGETHER_USER_AGENT);
             }
             _ => {}
         }

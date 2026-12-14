@@ -1520,6 +1520,102 @@
         );
     }
 
+    #[test]
+    fn setup_offers_the_catalogue_plugin_providers_with_upstreams_defaults() {
+        let offered = |provider: &str| {
+            SETUP_MODEL_OPTIONS
+                .iter()
+                .find(|option| option.provider == provider)
+                .map(|option| (option.model, option.label))
+        };
+        // Upstream's CoreWeave plugin names no default model.
+        assert_eq!(offered("coreweave"), Some(("", "CoreWeave Inference")));
+        assert_eq!(
+            offered("together"),
+            Some(("together:deepseek-ai/DeepSeek-V4.1-Flash", "Together AI"))
+        );
+        assert_eq!(offered("reka"), Some(("reka:qwen3.8-27b", "Reka")));
+        assert_eq!(setup_provider_display("fixture-unknown"), "Provider");
+        assert!(setup_provider_env_keys("fixture-unknown").is_empty());
+        assert_eq!(setup_provider_default_base_url("fixture-unknown"), None);
+    }
+
+    #[test]
+    fn setup_asks_again_until_a_required_model_id_is_given() {
+        let mut input = std::io::Cursor::new("\n   \n  fixture-model  \nignored\n");
+        assert_eq!(
+            require_model_id(&mut input, "CoreWeave Inference").unwrap(),
+            "fixture-model"
+        );
+        let mut ended = std::io::Cursor::new("\n \n");
+        let err = require_model_id(&mut ended, "CoreWeave Inference").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            AgentError::Config("CoreWeave Inference needs a model ID.".to_string()).to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn hydrate_provider_env_reads_catalogue_plugin_keys_from_the_vault() {
+        let _guard = env_lock_async().await;
+        use clap::Parser;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let config_dir = tmp.path().join("cfg");
+        std::fs::create_dir_all(&config_dir).expect("create cfg dir");
+        let cli = Cli::parse_from([
+            "reformed",
+            "--config-dir",
+            config_dir.to_str().expect("cfg path utf8"),
+        ]);
+        let rows = [
+            ("COREWEAVE_API_KEY", "coreweave"),
+            ("TOGETHER_API_KEY", "together"),
+            ("REKA_API_KEY", "reka"),
+        ];
+        let manager = AuthManager::new(
+            FileTokenStore::new(secret_vault_path_for_cli(&cli))
+                .await
+                .expect("vault store"),
+        );
+        for (_, provider) in rows {
+            manager
+                .save_credential(OAuthCredential {
+                    provider: provider.to_string(),
+                    access_token: format!("vault-{provider}-key"),
+                    refresh_token: None,
+                    token_type: "bearer".to_string(),
+                    scope: None,
+                    expires_at: None,
+                })
+                .await
+                .expect("save vault credential");
+        }
+        let previous: Vec<_> = rows.map(|(env_var, _)| std::env::var(env_var).ok()).into();
+        for (env_var, _) in rows {
+            std::env::remove_var(env_var);
+        }
+
+        let hydrated = hydrate_provider_env_from_vault_for_cli_with_options(&cli, false).await;
+        let values: Vec<_> = rows.map(|(env_var, _)| std::env::var(env_var).ok()).into();
+        for ((env_var, _), value) in rows.into_iter().zip(previous) {
+            match value {
+                Some(value) => std::env::set_var(env_var, value),
+                None => std::env::remove_var(env_var),
+            }
+        }
+
+        hydrated.expect("hydrate env");
+        assert_eq!(
+            values,
+            [
+                Some("vault-coreweave-key".to_string()),
+                Some("vault-together-key".to_string()),
+                Some("vault-reka-key".to_string()),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn auth_verify_nous_clears_temp_state_when_vault_token_is_unusable() {
         let _guard = env_lock_async().await;

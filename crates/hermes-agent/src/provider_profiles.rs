@@ -3,7 +3,7 @@
 //! Upstream Python keeps this behavior in provider plugin profiles. Reformed Agent
 //! runs the loop in Rust, so the request-shaping contracts live here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
@@ -15,6 +15,35 @@ use crate::local_backends;
 
 static HYDRATED_OAUTH_ENV_TOKENS: Mutex<BTreeMap<String, [u8; 32]>> = Mutex::new(BTreeMap::new());
 static OAUTH_FINGERPRINT_KEY: OnceLock<[u8; 32]> = OnceLock::new();
+/// Reka models whose latest listing in this process declared no reasoning
+/// level Reka recognises; upstream's Reka plugin sends them no
+/// `reasoning_effort`.
+static REKA_MODELS_WITHOUT_REASONING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Records the reasoning levels a Reka listing row declared for `model`. Only
+/// rows that carry a `reasoning_efforts` list are recorded; a model never
+/// recorded keeps the default.
+pub fn record_reka_reasoning_levels(model: &str, levels: &[&str]) {
+    let mut models = REKA_MODELS_WITHOUT_REASONING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if levels
+        .iter()
+        .any(|level| OPENAI_COMPAT_WIRE_EFFORTS.contains(level))
+    {
+        models.remove(model);
+    } else {
+        models.insert(model.to_string());
+    }
+}
+
+/// Whether `model`'s latest Reka listing declared no recognised reasoning level.
+pub fn reka_model_declares_no_reasoning(model: &str) -> bool {
+    REKA_MODELS_WITHOUT_REASONING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(model)
+}
 
 /// Computes an ephemeral per-process keyed HMAC-SHA256 fingerprint for an
 /// OAuth token so provenance maps never retain plaintext tokens or unsalted
@@ -114,6 +143,8 @@ pub const UPSTAGE_BASE_URL: &str = "https://api.upstage.ai/v1";
 pub const COREWEAVE_BASE_URL: &str = "https://api.inference.wandb.ai/v1";
 pub const TOGETHER_BASE_URL: &str = "https://api.together.ai/v1";
 pub const REKA_BASE_URL: &str = "https://api.reka.ai/v1";
+/// The User-Agent the upstream Together provider plugin sends.
+pub const TOGETHER_USER_AGENT: &str = "HermesAgent (hermes-together-provider)";
 
 pub fn is_kimi_code_base_url(base_url: &str) -> bool {
     base_url
@@ -737,7 +768,9 @@ pub fn apply_profile_to_body(
         "qwen-oauth" => apply_qwen_profile(body, extra_body),
         "deepseek" => apply_deepseek_profile(body, effective_model, extra_body),
         "custom" => apply_custom_profile(body, extra_body),
-        // Reka's top-level `reasoning_effort` follows the same rules as DeepInfra's.
+        // A Reka model that declares no reasoning levels is sent none.
+        "reka" if reka_model_declares_no_reasoning(effective_model) => {}
+        // Otherwise Reka's top-level `reasoning_effort` follows DeepInfra's rules.
         "deepinfra" | "reka" => apply_deepinfra_profile(body, extra_body),
         "fireworks" => apply_fireworks_profile(body, extra_body),
         "upstage" => apply_upstage_profile(body, effective_model, extra_body),

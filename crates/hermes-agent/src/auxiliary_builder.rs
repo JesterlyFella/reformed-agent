@@ -637,7 +637,7 @@ fn register_direct_key(
     summary.registered.push(label.to_string());
 }
 
-/// An OpenAI-compatible auxiliary provider. GMI and xAI keep their profile so
+/// An OpenAI-compatible auxiliary provider. GMI, xAI and Together keep their profile so
 /// auxiliary requests carry upstream's User-Agent, as main-model requests do;
 /// other profiles' request shaping stays off in the auxiliary chain.
 pub(crate) fn direct_key_provider(
@@ -648,7 +648,7 @@ pub(crate) fn direct_key_provider(
 ) -> GenericProvider {
     let provider = GenericProvider::new(base_url, api_key, model);
     match provider_profiles::canonical_provider_profile_id(label) {
-        Some(profile @ ("gmi" | "xai")) => provider.with_provider_profile(profile),
+        Some(profile @ ("gmi" | "xai" | "together")) => provider.with_provider_profile(profile),
         _ => provider,
     }
 }

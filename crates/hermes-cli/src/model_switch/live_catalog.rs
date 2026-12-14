@@ -144,9 +144,13 @@ fn resolve_huggingface_catalog_endpoint_and_token() -> (String, Option<String>) 
     (base_url, token)
 }
 
-fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, String)> {
-    // Upstream's CoreWeave profile declares no base URL variable.
-    let (base_env, default_base, key_envs): (Option<&str>, &str, &[&str]) = match provider {
+/// A direct provider's catalogue endpoint: its base URL variable, default base
+/// URL and API key variables. Upstream's CoreWeave profile declares no base URL
+/// variable.
+type CatalogEndpoint = (Option<&'static str>, &'static str, &'static [&'static str]);
+
+fn openai_compatible_catalog_endpoint(provider: &str) -> Option<CatalogEndpoint> {
+    let endpoint: CatalogEndpoint = match provider {
         "gmi" => (
             Some("GMI_BASE_URL"),
             "https://api.gmi-serving.com/v1",
@@ -194,6 +198,11 @@ fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, Stri
         ),
         _ => return None,
     };
+    Some(endpoint)
+}
+
+fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, String)> {
+    let (base_env, default_base, key_envs) = openai_compatible_catalog_endpoint(provider)?;
     let token = key_envs.iter().find_map(|name| {
         std::env::var(name)
             .ok()
@@ -208,11 +217,39 @@ fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, Stri
     Some((base_url, token))
 }
 
-fn openai_compatible_models_url(base_url: &str) -> String {
-    format!(
-        "{}/models?output_modalities=all",
-        base_url.trim_end_matches('/')
-    )
+/// Providers ported from upstream catalogue plugins. Their listings send no
+/// query, keep model ids exactly as listed, and Together's carries its
+/// plugin's User-Agent.
+fn is_catalogue_plugin_provider(provider: &str) -> bool {
+    matches!(provider, "coreweave" | "together" | "reka")
+}
+
+fn openai_compatible_models_url(provider: &str, base_url: &str) -> String {
+    let base_url = base_url.trim_end_matches('/');
+    if is_catalogue_plugin_provider(provider) {
+        format!("{base_url}/models")
+    } else {
+        format!("{base_url}/models?output_modalities=all")
+    }
+}
+
+/// The `/models` request for `provider`'s catalogue.
+fn openai_compatible_catalog_request(
+    provider: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let mut request = reqwest::Client::new().get(openai_compatible_models_url(provider, base_url));
+    if provider == "together" {
+        request = request.header(
+            "User-Agent",
+            hermes_agent::provider_profiles::TOGETHER_USER_AGENT,
+        );
+    }
+    if let Some(key) = api_key.map(str::trim).filter(|v| !v.is_empty()) {
+        request = request.bearer_auth(key);
+    }
+    request
 }
 
 /// `provider` selects the rows its picker keeps (see [`catalog_model_ids`]).
@@ -224,12 +261,7 @@ async fn fetch_openai_compatible_live_models(
     if cfg!(test) {
         return Vec::new();
     }
-    let url = openai_compatible_models_url(base_url);
-    let client = reqwest::Client::new();
-    let mut request = client.get(url);
-    if let Some(key) = api_key.map(str::trim).filter(|v| !v.is_empty()) {
-        request = request.bearer_auth(key);
-    }
+    let request = openai_compatible_catalog_request(provider, base_url, api_key);
     fetch_model_catalog_ids(provider, request).await
 }
 
@@ -248,16 +280,23 @@ async fn fetch_model_catalog_ids(provider: &str, request: reqwest::RequestBuilde
     catalog_model_ids(provider, &payload)
 }
 
-/// The model ids a `/models` payload offers `provider`'s picker, trimmed and
-/// without case-insensitive repeats. Together keeps only chat models (a row
+/// The model ids a `/models` payload (`{"data": [...]}` or a bare array) offers
+/// `provider`'s picker, without repeats. Together keeps only chat models (a row
 /// without a `type` counts as chat) and Reka only models that can run an agent
-/// turn, with its preferred models first; other providers keep every row.
+/// turn, with its preferred models first. The catalogue plugin providers keep
+/// ids exactly as listed; other providers' ids are trimmed and de-duplicated
+/// ignoring case. A Reka listing also records each model's declared reasoning
+/// levels for its requests.
 fn catalog_model_ids(provider: &str, payload: &Value) -> Vec<String> {
-    let rows = payload
-        .get("data")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let rows = match payload {
+        Value::Array(rows) => rows.as_slice(),
+        _ => payload
+            .get("data")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default(),
+    };
+    let exact = is_catalogue_plugin_provider(provider);
     let keep = |row: &&Value| match provider {
         "together" => match row.get("type") {
             None | Some(Value::Null) => true,
@@ -270,11 +309,22 @@ fn catalog_model_ids(provider: &str, payload: &Value) -> Vec<String> {
         .iter()
         .filter(keep)
         .filter_map(|row| row.get("id").and_then(Value::as_str))
-        .map(str::trim)
+        .map(|id| if exact { id } else { id.trim() })
         .filter(|id| !id.is_empty())
         .map(ToString::to_string)
         .collect();
     if provider == "reka" {
+        // Requests read each model's declared reasoning levels; reversed, so
+        // a repeated id keeps its first row's levels, as upstream.
+        for row in rows.iter().rev().filter(|row| reka_agent_capable(row)) {
+            if let (Some(id), Some(levels)) = (
+                row.get("id").and_then(Value::as_str),
+                row.get("reasoning_efforts").and_then(Value::as_array),
+            ) {
+                let levels: Vec<&str> = levels.iter().filter_map(Value::as_str).collect();
+                hermes_agent::provider_profiles::record_reka_reasoning_levels(id, &levels);
+            }
+        }
         // Reka's bundled models lead in their own order (upstream's picker
         // order); a stable sort keeps the listing's order for the rest.
         let preferred = provider_curated_models("reka");
@@ -286,7 +336,13 @@ fn catalog_model_ids(provider: &str, payload: &Value) -> Vec<String> {
         });
     }
     let mut seen = HashSet::new();
-    models.retain(|model| seen.insert(model.to_ascii_lowercase()));
+    models.retain(|model| {
+        seen.insert(if exact {
+            model.clone()
+        } else {
+            model.to_ascii_lowercase()
+        })
+    });
     models
 }
 

@@ -423,8 +423,12 @@ pub async fn provider_model_ids_with_client(
         normalized.as_str()
     };
     let curated = provider_curated_models(catalog_provider);
-    // CoreWeave bundles no models, so its picker is its live catalogue alone.
-    if curated.is_empty() && catalog_provider != "coreweave" {
+    // A provider in the curated table may list no models (CoreWeave bundles
+    // none, so its picker is its live catalogue alone); others have no picker.
+    if !curated_provider_slugs()
+        .iter()
+        .any(|slug| slug.eq_ignore_ascii_case(catalog_provider))
+    {
         return Vec::new();
     }
     if catalog_provider == MOA_PROVIDER {
@@ -523,18 +527,7 @@ pub async fn provider_model_ids_with_client(
             }
         }
         merged
-    } else if matches!(
-        catalog_provider,
-        "gmi"
-            | "arcee"
-            | "xiaomi"
-            | "tencent-tokenhub"
-            | "deepinfra"
-            | "upstage"
-            | "coreweave"
-            | "together"
-            | "reka"
-    ) {
+    } else if openai_compatible_catalog_endpoint(catalog_provider).is_some() {
         let live = if let Some((base_url, token)) =
             openai_compatible_catalog_credentials(catalog_provider)
         {
@@ -543,7 +536,7 @@ pub async fn provider_model_ids_with_client(
         } else {
             Vec::new()
         };
-        merge_live_and_curated_models(live, curated)
+        merge_provider_live_models(catalog_provider, live, curated)
     } else if let Some(base_url) = is_local_openai_compatible_provider(catalog_provider)
         .then(|| local_provider_resolved_base_url(catalog_provider))
         .flatten()
@@ -601,6 +594,16 @@ pub async fn provider_catalog_entries(providers: &[&str]) -> Vec<ProviderCatalog
     }
 
     entries
+}
+
+/// Upstream's Reka plugin adopts a good listing as its whole model list, so a
+/// model Reka stops listing is not offered; other providers merge the listing
+/// with their curated models.
+fn merge_provider_live_models(provider: &str, live: Vec<String>, curated: &[&str]) -> Vec<String> {
+    if provider == "reka" && !live.is_empty() {
+        return live;
+    }
+    merge_live_and_curated_models(live, curated)
 }
 
 fn merge_live_and_curated_models(live: Vec<String>, curated: &[&str]) -> Vec<String> {
@@ -1000,7 +1003,7 @@ mod tests {
     #[test]
     fn openai_compatible_live_model_url_uses_resolved_base_url() {
         assert_eq!(
-            super::openai_compatible_models_url("https://gateway.example.com/custom/v1/"),
+            super::openai_compatible_models_url("", "https://gateway.example.com/custom/v1/"),
             "https://gateway.example.com/custom/v1/models?output_modalities=all"
         );
     }
@@ -1706,6 +1709,21 @@ mod tests {
         persist_provider_catalog_cache("fixture-unlisted", &["fixture".to_string()]);
         assert_eq!(provider_model_ids("coreweave").await, ["cw-listed"]);
         assert!(provider_model_ids("fixture-unlisted").await.is_empty());
+
+        // A good Reka listing replaces its bundled models; others merge.
+        let live = || vec!["listed".to_string()];
+        assert_eq!(
+            crate::model_switch::merge_provider_live_models("reka", live(), &["bundled"]),
+            ["listed"]
+        );
+        assert_eq!(
+            crate::model_switch::merge_provider_live_models("reka", Vec::new(), &["bundled"]),
+            ["bundled"]
+        );
+        assert_eq!(
+            crate::model_switch::merge_provider_live_models("together", live(), &["bundled"]),
+            ["listed", "bundled"]
+        );
 
         for (provider, description) in [
             (

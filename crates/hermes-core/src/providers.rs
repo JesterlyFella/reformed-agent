@@ -77,7 +77,6 @@ pub const MODELS_DEV_MERGED_PROVIDERS: &[&str] = &[
     "kilocode",
     "fireworks",
     "mistral",
-    "together",
     "cohere",
     "perplexity",
     "groq",
@@ -331,11 +330,15 @@ mod tests {
             );
             assert!(known_providers().contains(&canonical), "{canonical}");
         }
-        // models.dev's `togetherai` catalogue now belongs to the `together` id.
-        let together = provider_capability_for("togetherai").expect("capability");
-        assert_eq!(together.id, "together");
-        assert!(together.models_dev_merged);
-        assert!(!provider_capability_for("reka").unwrap().models_dev_merged);
+        // Their pickers list each provider's own catalogue, not models.dev's.
+        for provider in ["coreweave", "togetherai", "reka"] {
+            let capability = provider_capability_for(provider).expect("capability");
+            assert!(!capability.models_dev_merged, "{provider}");
+        }
+        assert_eq!(
+            provider_capability_for("togetherai").unwrap().id,
+            "together"
+        );
     }
 
     #[test]

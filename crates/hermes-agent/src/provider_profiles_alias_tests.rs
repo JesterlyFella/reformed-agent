@@ -184,10 +184,6 @@ fn catalogue_plugin_providers_resolve_endpoints_and_base_url_overrides() {
         assert_eq!(normalize_runtime_provider_name(raw), canonical, "{raw}");
         assert_eq!(provider_default_base_url(raw), Some(default_url), "{raw}");
     }
-    assert_eq!(COREWEAVE_BASE_URL, "https://api.inference.wandb.ai/v1");
-    assert_eq!(TOGETHER_BASE_URL, "https://api.together.ai/v1");
-    assert_eq!(REKA_BASE_URL, "https://api.reka.ai/v1");
-
     // Read under the lock, assert after releasing it, so a failure cannot
     // poison the lock for other tests.
     let raws = ["together", "togetherai", "reka-ai", "coreweave"];

@@ -96,9 +96,6 @@ const SETUP_ARCEE_ENV_KEYS: &[&str] = &["ARCEEAI_API_KEY", "ARCEE_API_KEY"];
 const SETUP_DEEPINFRA_ENV_KEYS: &[&str] = &["DEEPINFRA_API_KEY"];
 const SETUP_FIREWORKS_ENV_KEYS: &[&str] = &["FIREWORKS_API_KEY"];
 const SETUP_UPSTAGE_ENV_KEYS: &[&str] = &["UPSTAGE_API_KEY"];
-const SETUP_COREWEAVE_ENV_KEYS: &[&str] = &["COREWEAVE_API_KEY"];
-const SETUP_TOGETHER_ENV_KEYS: &[&str] = &["TOGETHER_API_KEY"];
-const SETUP_REKA_ENV_KEYS: &[&str] = &["REKA_API_KEY"];
 const SETUP_DEEPSEEK_ENV_KEYS: &[&str] = &["DEEPSEEK_API_KEY"];
 const SETUP_HUGGINGFACE_ENV_KEYS: &[&str] = &["HF_TOKEN"];
 const SETUP_GMI_ENV_KEYS: &[&str] = &["GMI_API_KEY"];
@@ -138,6 +135,72 @@ struct SetupModelOption {
     provider: &'static str,
     model: &'static str,
     label: &'static str,
+}
+
+/// Setup for a provider ported from an upstream catalogue plugin: its option
+/// (the label doubles as its display name), key variables and base URL. An
+/// empty `model` means upstream names no default, so setup asks for one.
+#[derive(Clone, Copy)]
+struct CataloguePluginSetup {
+    option: SetupModelOption,
+    env_keys: &'static [&'static str],
+    base_url: &'static str,
+}
+
+const CATALOGUE_PLUGIN_SETUP: [CataloguePluginSetup; 3] = [
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "coreweave",
+            model: "",
+            label: "CoreWeave Inference",
+        },
+        env_keys: &["COREWEAVE_API_KEY"],
+        base_url: provider_profiles::COREWEAVE_BASE_URL,
+    },
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "together",
+            model: "together:deepseek-ai/DeepSeek-V4.1-Flash",
+            label: "Together AI",
+        },
+        env_keys: &["TOGETHER_API_KEY"],
+        base_url: provider_profiles::TOGETHER_BASE_URL,
+    },
+    CataloguePluginSetup {
+        option: SetupModelOption {
+            provider: "reka",
+            model: "reka:qwen3.8-27b",
+            label: "Reka",
+        },
+        env_keys: &["REKA_API_KEY"],
+        base_url: provider_profiles::REKA_BASE_URL,
+    },
+];
+
+fn catalogue_plugin_setup(provider: &str) -> Option<CataloguePluginSetup> {
+    CATALOGUE_PLUGIN_SETUP
+        .into_iter()
+        .find(|setup| setup.option.provider == provider)
+}
+
+/// Reads model IDs until one is not blank, for a provider with no default
+/// model; the end of input is an error rather than an empty model.
+fn require_model_id(input: &mut impl std::io::BufRead, label: &str) -> Result<String, AgentError> {
+    loop {
+        print!("Model ID for {label} (required): ");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        let read = input
+            .read_line(&mut line)
+            .map_err(|err| AgentError::Config(format!("Could not read a model ID: {err}")))?;
+        if read == 0 {
+            return Err(AgentError::Config(format!("{label} needs a model ID.")));
+        }
+        let id = line.trim();
+        if !id.is_empty() {
+            return Ok(id.to_string());
+        }
+    }
 }
 
 enum SetupOAuth {
@@ -364,23 +427,9 @@ const SETUP_MODEL_OPTIONS: &[SetupModelOption] = &[
         model: "upstage:solar-pro3",
         label: "Upstage Solar",
     },
-    // Upstream's CoreWeave plugin names no default model: setup lists the
-    // account's models, or asks for an ID when the listing is empty.
-    SetupModelOption {
-        provider: "coreweave",
-        model: "coreweave:model-id",
-        label: "CoreWeave Inference",
-    },
-    SetupModelOption {
-        provider: "together",
-        model: "together:deepseek-ai/DeepSeek-V4.1-Flash",
-        label: "Together AI",
-    },
-    SetupModelOption {
-        provider: "reka",
-        model: "reka:qwen3.8-27b",
-        label: "Reka",
-    },
+    CATALOGUE_PLUGIN_SETUP[0].option,
+    CATALOGUE_PLUGIN_SETUP[1].option,
+    CATALOGUE_PLUGIN_SETUP[2].option,
     SetupModelOption {
         provider: "xiaomi",
         model: "xiaomi:mimo-v2.5-pro",
@@ -580,9 +629,6 @@ fn setup_provider_display(provider: &str) -> &'static str {
         "deepinfra" => "DeepInfra",
         "fireworks" => "Fireworks AI",
         "upstage" => "Upstage Solar",
-        "coreweave" => "CoreWeave Inference",
-        "together" => "Together AI",
-        "reka" => "Reka",
         "bedrock" => "AWS Bedrock",
         "vertex" => "Google Vertex AI",
         "copilot" => "GitHub Copilot",
@@ -610,7 +656,7 @@ fn setup_provider_display(provider: &str) -> &'static str {
         "xiaomi" => "Xiaomi MiMo",
         "tencent-tokenhub" => "Tencent TokenHub",
         "zai" => "Z.AI / GLM",
-        _ => "Provider",
+        _ => catalogue_plugin_setup(provider).map_or("Provider", |setup| setup.option.label),
     }
 }
 
@@ -638,9 +684,6 @@ fn setup_provider_env_keys(provider: &str) -> &'static [&'static str] {
         "deepinfra" => SETUP_DEEPINFRA_ENV_KEYS,
         "fireworks" => SETUP_FIREWORKS_ENV_KEYS,
         "upstage" => SETUP_UPSTAGE_ENV_KEYS,
-        "coreweave" => SETUP_COREWEAVE_ENV_KEYS,
-        "together" => SETUP_TOGETHER_ENV_KEYS,
-        "reka" => SETUP_REKA_ENV_KEYS,
         "bedrock" => SETUP_BEDROCK_ENV_KEYS,
         "vertex" => SETUP_VERTEX_ENV_KEYS,
         "copilot" => SETUP_COPILOT_ENV_KEYS,
@@ -668,7 +711,7 @@ fn setup_provider_env_keys(provider: &str) -> &'static [&'static str] {
         "xiaomi" => SETUP_XIAOMI_ENV_KEYS,
         "tencent-tokenhub" => SETUP_TENCENT_TOKENHUB_ENV_KEYS,
         "zai" => SETUP_ZAI_ENV_KEYS,
-        _ => &[],
+        _ => catalogue_plugin_setup(provider).map_or(&[][..], |setup| setup.env_keys),
     }
 }
 
@@ -691,9 +734,6 @@ fn setup_provider_default_base_url(provider: &str) -> Option<&'static str> {
         "deepinfra" => Some("https://api.deepinfra.com/v1/openai"),
         "fireworks" => Some("https://api.fireworks.ai/inference/v1"),
         "upstage" => Some("https://api.upstage.ai/v1"),
-        "coreweave" => Some("https://api.inference.wandb.ai/v1"),
-        "together" => Some("https://api.together.ai/v1"),
-        "reka" => Some("https://api.reka.ai/v1"),
         "copilot" => Some("https://api.githubcopilot.com"),
         "huggingface" => Some("https://router.huggingface.co/v1"),
         "kilocode" => Some("https://api.kilo.ai/api/gateway"),
@@ -719,7 +759,7 @@ fn setup_provider_default_base_url(provider: &str) -> Option<&'static str> {
         "xiaomi" => Some("https://api.xiaomimimo.com/v1"),
         "tencent-tokenhub" => Some("https://tokenhub.tencentmaas.com/v1"),
         "zai" => Some("https://api.z.ai/api/paas/v4"),
-        _ => None,
+        _ => catalogue_plugin_setup(provider).map(|setup| setup.base_url),
     }
 }
 
@@ -1354,6 +1394,10 @@ async fn run_setup(cli: Cli) -> Result<(), AgentError> {
                 model = normalize_provider_model(&qualify_model(model_override))?;
             }
         }
+    }
+    if model.is_empty() {
+        let id = require_model_id(&mut stdin.lock(), selected_provider_label)?;
+        model = normalize_provider_model(&qualify_model(&id))?;
     }
 
     // 7. Prompt for personality (full setup only).
