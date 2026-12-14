@@ -464,6 +464,8 @@ fn a_sync_record_locked_past_its_busy_budget_is_written_again() {
     let root = repository();
     let work = work(root.path(), &case);
     let queue = prepare(&work, &case);
+    // `run_worker` makes it; the stop reads it.
+    fs::create_dir_all(root.path().join(".sync-reports")).unwrap();
     let item = queue.claim_next().unwrap().unwrap();
     let config = config(root.path(), &case);
     let lock = Connection::open(work.dir.path().join("queue.db")).unwrap();
