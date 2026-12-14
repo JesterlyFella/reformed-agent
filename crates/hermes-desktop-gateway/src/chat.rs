@@ -482,9 +482,11 @@ pub struct Chat {
     revocation_gen: Arc<std::sync::atomic::AtomicU64>,
     /// Gateway-owned PTY terminal sessions for local native desktop clients.
     pty: pty_manager::PtyManager,
-    /// The code index turns' agents share ([`AgentLoop::reuse_code_index`]), so a turn reads
+    /// The code index turns' agents reuse ([`AgentLoop::reuse_code_index`]), so a turn reads
     /// only the files changed since the last instead of the whole working folder. One for the
-    /// gateway, as every session's turns index the same folder.
+    /// gateway, as every session's turns index the same folder. A turn takes it until it ends
+    /// ([`Turn::run_agent`]), so no other turn refreshes it whilst that turn reads it; a turn
+    /// that overlaps builds its own.
     code_index: Mutex<Option<Arc<Mutex<CodeIndex>>>>,
 }
 
@@ -1685,23 +1687,36 @@ impl Turn {
         messages: Vec<Message>,
         session: &Arc<LiveSession>,
     ) -> Result<AgentResult, String> {
-        let (agent, offered, unfinished) = self.prepare(model, session).await?;
+        let (agent, offered, unfinished, code_index) = self.prepare(model, session).await?;
         let run = self.answer(&agent, messages, offered, session);
         let answered = interrupt::unless_stopped(session, &agent.interrupt, run).await;
         unfinished.close(|payload| {
             self.emit(session, "tool.complete", payload, None);
         });
+        *self
+            .chat
+            .code_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = code_index;
         answered
     }
 
-    /// The turn's agent, with its tools ([`tools`]), the schemas its model is offered, and the
-    /// calls its tools start and have not finished. The agent starts no review agent once the
+    /// The turn's agent, with its tools ([`tools`]), the schemas its model is offered, the
+    /// calls its tools start and have not finished, and the code index it took ([`Chat`]). The agent starts no review agent once the
     /// turn ends: that would run the turn's tools unseen, and no stop could end it.
     async fn prepare(
         &self,
         model: &str,
         session: &Arc<LiveSession>,
-    ) -> Result<(AgentLoop, Vec<ToolSchema>, tools::Unfinished), String> {
+    ) -> Result<
+        (
+            AgentLoop,
+            Vec<ToolSchema>,
+            tools::Unfinished,
+            Option<Arc<Mutex<CodeIndex>>>,
+        ),
+        String,
+    > {
         let chat = &self.chat;
         // The gateway's configuration, with a key changed since start-up.
         let config = chat.turn_config(model)?;
@@ -1734,11 +1749,14 @@ impl Turn {
         let turn_tools = tools::for_turn(chat.gateway_tools(), &config, self, session, &stop);
         let tools = Arc::new(turn_tools.agent);
         let mut agent = AgentLoop::with_interrupt(agent_config, tools, provider, stop);
-        let mut kept = chat.code_index.lock().unwrap_or_else(|e| e.into_inner());
-        *kept = agent.reuse_code_index(kept.take());
-        drop(kept);
+        let kept = chat
+            .code_index
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        let code_index = agent.reuse_code_index(kept);
         agent.callbacks = Arc::new(turn_tools.callbacks);
-        Ok((agent, turn_tools.offered, turn_tools.unfinished))
+        Ok((agent, turn_tools.offered, turn_tools.unfinished, code_index))
     }
 
     /// `agent`'s run over `messages`, offering `offered` and streaming the reply as it comes.

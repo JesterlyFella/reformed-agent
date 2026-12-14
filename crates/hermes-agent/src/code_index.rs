@@ -43,7 +43,8 @@ struct IndexedFile {
 }
 
 /// A file's size and modification time. A refresh keeps a file whose stamp is unchanged
-/// instead of reading it again.
+/// instead of reading it again, so an edit or permission change that keeps both shows only
+/// once either changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
     len: u64,
@@ -854,8 +855,9 @@ const VERSION: &str = "1";
             .unwrap();
         fs::write(root.join("f.rs"), "fn f() {}\n").unwrap();
         fs::remove_file(root.join("c.rs")).unwrap();
+        fs::write(root.join("d.rs"), b"fn d() { shared(); }\xff\n").unwrap();
         let changed = index.refresh_full();
-        assert_eq!((changed.files_read, changed.files_indexed), (3, 4));
+        assert_eq!((changed.files_read, changed.files_indexed), (4, 3));
 
         let mut fresh = CodeIndex::new(root, CodeIndexConfig::default());
         fresh.refresh_full();
@@ -864,6 +866,8 @@ const VERSION: &str = "1";
         for name in ["grown", "more", "fn e ", "fn f "] {
             assert!(map.contains(name), "{name} in {map}");
         }
-        assert!(!map.contains("c.rs") && !map.contains("fn b "), "{map}");
+        for gone in ["c.rs", "d.rs", "fn b "] {
+            assert!(!map.contains(gone), "{gone} in {map}");
+        }
     }
 }
