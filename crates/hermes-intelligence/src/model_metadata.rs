@@ -650,6 +650,9 @@ pub fn infer_provider_from_url(base_url: &str) -> Option<&'static str> {
         ("api.deepinfra.com", "deepinfra"),
         ("api.fireworks.ai", "fireworks"),
         ("api.upstage.ai", "upstage"),
+        ("api.inference.wandb.ai", "coreweave"),
+        ("api.together.ai", "together"),
+        ("api.reka.ai", "reka"),
     ];
 
     for (pattern, provider) in mappings {
@@ -1005,6 +1008,13 @@ mod tests {
             infer_provider_from_url("https://tokenhub.tencentmaas.com/v1"),
             Some("tencent-tokenhub")
         );
+        for (url, provider) in [
+            ("https://api.inference.wandb.ai/v1", "coreweave"),
+            ("https://api.together.ai/v1", "together"),
+            ("https://api.reka.ai/v1", "reka"),
+        ] {
+            assert_eq!(infer_provider_from_url(url), Some(provider), "{url}");
+        }
         assert_eq!(infer_provider_from_url("http://localhost:8080"), None);
     }
 

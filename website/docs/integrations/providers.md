@@ -482,6 +482,20 @@ model:
 For on-prem deployments (DGX Spark, local GPU), set `NVIDIA_BASE_URL=http://localhost:8000/v1`. NIM exposes the same OpenAI-compatible chat completions API as build.nvidia.com, so switching between cloud and local is a one-line env-var change.
 :::
 
+### CoreWeave Inference, Together AI and Reka
+
+These OpenAI-compatible providers are built in. They have not yet been tested against live accounts.
+
+| Provider | `--provider` | Key | Base URL |
+|----------|--------------|-----|----------|
+| CoreWeave Inference | `coreweave` | `COREWEAVE_API_KEY` | `https://api.inference.wandb.ai/v1` |
+| Together AI | `together` (aliases `together-ai`, `togetherai`) | `TOGETHER_API_KEY` | `https://api.together.ai/v1` (override: `TOGETHER_BASE_URL`) |
+| Reka | `reka` (alias `reka-ai`) | `REKA_API_KEY` | `https://api.reka.ai/v1` (override: `REKA_BASE_URL`) |
+
+- **CoreWeave Inference** bundles no model list: `hermes model` shows the models your account lists, or asks for a model ID.
+- **Together AI** lists only chat models.
+- **Reka** lists only models that can run an agent: tool support and at least 64,000 tokens of context. Reasoning effort is sent as a top-level `reasoning_effort`; turning reasoning off sends `none`, and `ultra` sends `max`.
+
 ### GMI Cloud
 
 Open and reasoning models via [GMI Cloud](https://www.gmicloud.ai/) — OpenAI-compatible API, API key authentication.

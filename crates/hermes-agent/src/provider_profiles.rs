@@ -111,6 +111,9 @@ pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 pub const DEEPINFRA_BASE_URL: &str = "https://api.deepinfra.com/v1/openai";
 pub const FIREWORKS_BASE_URL: &str = "https://api.fireworks.ai/inference/v1";
 pub const UPSTAGE_BASE_URL: &str = "https://api.upstage.ai/v1";
+pub const COREWEAVE_BASE_URL: &str = "https://api.inference.wandb.ai/v1";
+pub const TOGETHER_BASE_URL: &str = "https://api.together.ai/v1";
+pub const REKA_BASE_URL: &str = "https://api.reka.ai/v1";
 
 pub fn is_kimi_code_base_url(base_url: &str) -> bool {
     base_url
@@ -167,6 +170,9 @@ pub fn canonical_provider_profile_id(provider: &str) -> Option<&'static str> {
         "deepinfra" | "deep-infra" | "deepinfra-ai" => Some("deepinfra"),
         "fireworks" | "fireworks-ai" | "fw" => Some("fireworks"),
         "upstage" | "solar" => Some("upstage"),
+        "coreweave" => Some("coreweave"),
+        "together" | "together-ai" | "togetherai" => Some("together"),
+        "reka" | "reka-ai" => Some("reka"),
         "custom"
         | "ollama"
         | "ollama-local"
@@ -230,7 +236,10 @@ pub fn supports_vision(profile: &str) -> bool {
 }
 
 pub fn supports_vision_tool_messages(profile: &str) -> bool {
-    !matches!(canonical_provider_profile_id(profile), Some("xiaomi"))
+    !matches!(
+        canonical_provider_profile_id(profile),
+        Some("xiaomi" | "reka")
+    )
 }
 
 pub fn profile_auth_type(profile: &str) -> Option<&'static str> {
@@ -238,7 +247,9 @@ pub fn profile_auth_type(profile: &str) -> Option<&'static str> {
         "nous" => Some("oauth_device_code"),
         "qwen-oauth" => Some("oauth_external"),
         "nvidia" | "kimi-coding" | "kimi-coding-cn" | "openrouter" | "minimax" | "xiaomi"
-        | "deepinfra" | "fireworks" | "upstage" | "custom" => Some("api_key"),
+        | "deepinfra" | "fireworks" | "upstage" | "coreweave" | "together" | "reka" | "custom" => {
+            Some("api_key")
+        }
         _ => None,
     }
 }
@@ -256,6 +267,9 @@ pub fn profile_base_url(profile: &str) -> Option<&'static str> {
         "deepinfra" => Some(DEEPINFRA_BASE_URL),
         "fireworks" => Some(FIREWORKS_BASE_URL),
         "upstage" => Some(UPSTAGE_BASE_URL),
+        "coreweave" => Some(COREWEAVE_BASE_URL),
+        "together" => Some(TOGETHER_BASE_URL),
+        "reka" => Some(REKA_BASE_URL),
         _ => None,
     }
 }
@@ -387,6 +401,8 @@ pub fn provider_base_url_from_env(provider: &str) -> Option<String> {
             "arcee" => "ARCEE_BASE_URL",
             "deepinfra" => "DEEPINFRA_BASE_URL",
             "upstage" => "UPSTAGE_BASE_URL",
+            "together" => "TOGETHER_BASE_URL",
+            "reka" => "REKA_BASE_URL",
             "tencent-tokenhub" => "TOKENHUB_BASE_URL",
             "deepseek" => "DEEPSEEK_BASE_URL",
             _ => return None,
@@ -430,6 +446,9 @@ pub fn provider_default_base_url(provider: &str) -> Option<&'static str> {
         "deepinfra" | "deep-infra" | "deepinfra-ai" => Some(DEEPINFRA_BASE_URL),
         "fireworks" | "fireworks-ai" | "fw" => Some(FIREWORKS_BASE_URL),
         "upstage" | "solar" => Some(UPSTAGE_BASE_URL),
+        "coreweave" => Some(COREWEAVE_BASE_URL),
+        "together" | "together-ai" | "togetherai" => Some(TOGETHER_BASE_URL),
+        "reka" | "reka-ai" => Some(REKA_BASE_URL),
         "tencent-tokenhub" | "tencent" | "tokenhub" | "tencent-cloud" | "tencentmaas" => {
             Some(TENCENT_TOKENHUB_BASE_URL)
         }
@@ -601,7 +620,7 @@ pub fn local_control_key_for_profile(profile: Option<&str>, key: &str) -> bool {
     match profile.and_then(canonical_provider_profile_id) {
         Some(
             "kimi-coding" | "kimi-coding-cn" | "nous" | "openrouter" | "deepseek" | "deepinfra"
-            | "fireworks" | "upstage",
+            | "fireworks" | "upstage" | "reka",
         ) => {
             matches!(key, "reasoning" | "reasoning_effort")
         }
@@ -718,7 +737,8 @@ pub fn apply_profile_to_body(
         "qwen-oauth" => apply_qwen_profile(body, extra_body),
         "deepseek" => apply_deepseek_profile(body, effective_model, extra_body),
         "custom" => apply_custom_profile(body, extra_body),
-        "deepinfra" => apply_deepinfra_profile(body, extra_body),
+        // Reka's top-level `reasoning_effort` follows the same rules as DeepInfra's.
+        "deepinfra" | "reka" => apply_deepinfra_profile(body, extra_body),
         "fireworks" => apply_fireworks_profile(body, extra_body),
         "upstage" => apply_upstage_profile(body, effective_model, extra_body),
         "nvidia" => {}
@@ -994,8 +1014,8 @@ fn requested_reasoning(extra_body: Option<&Value>) -> (Option<bool>, Option<Stri
     (enabled, effort)
 }
 
-/// DeepInfra takes a top-level `reasoning_effort`; `none` is its only off switch,
-/// and an unset effort is omitted so each model keeps its own default.
+/// DeepInfra and Reka take a top-level `reasoning_effort`; `none` is the only off
+/// switch, and an unset effort is omitted so each model keeps its own default.
 fn apply_deepinfra_profile(body: &mut Value, extra_body: Option<&Value>) {
     remove_key(body, "reasoning");
     remove_key(body, "reasoning_effort");
@@ -1233,6 +1253,10 @@ mod tests {
             ("deepinfra", DEEPINFRA_BASE_URL),
             ("fireworks", FIREWORKS_BASE_URL),
             ("upstage", UPSTAGE_BASE_URL),
+            ("coreweave", COREWEAVE_BASE_URL),
+            ("together", TOGETHER_BASE_URL),
+            ("togetherai", TOGETHER_BASE_URL),
+            ("reka-ai", REKA_BASE_URL),
         ] {
             assert_eq!(profile_auth_type(profile), Some("api_key"));
             assert_eq!(profile_base_url(profile), Some(url));
@@ -1246,6 +1270,9 @@ mod tests {
         assert!(profile_base_url("mimo").unwrap().contains("xiaomimimo.com"));
         assert!(supports_vision("xiaomi"));
         assert!(!supports_vision_tool_messages("xiaomi"));
+        // Upstream's Reka profile sends images in tool results as text.
+        assert!(!supports_vision_tool_messages("reka-ai"));
+        assert!(supports_vision_tool_messages("together"));
         assert!(!supports_vision("kimi"));
         assert!(is_kimi_code_base_url(KIMI_CODE_BASE_URL));
         assert_eq!(

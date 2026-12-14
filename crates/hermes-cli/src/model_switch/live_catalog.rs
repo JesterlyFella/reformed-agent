@@ -145,34 +145,50 @@ fn resolve_huggingface_catalog_endpoint_and_token() -> (String, Option<String>) 
 }
 
 fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, String)> {
-    let (base_env, default_base, key_envs): (&str, &str, &[&str]) = match provider {
+    // Upstream's CoreWeave profile declares no base URL variable.
+    let (base_env, default_base, key_envs): (Option<&str>, &str, &[&str]) = match provider {
         "gmi" => (
-            "GMI_BASE_URL",
+            Some("GMI_BASE_URL"),
             "https://api.gmi-serving.com/v1",
             &["GMI_API_KEY"],
         ),
         "arcee" => (
-            "ARCEE_BASE_URL",
+            Some("ARCEE_BASE_URL"),
             "https://api.arcee.ai/api/v1",
             &["ARCEEAI_API_KEY", "ARCEE_API_KEY"],
         ),
         "deepinfra" => (
-            "DEEPINFRA_BASE_URL",
+            Some("DEEPINFRA_BASE_URL"),
             "https://api.deepinfra.com/v1/openai",
             &["DEEPINFRA_API_KEY"],
         ),
         "upstage" => (
-            "UPSTAGE_BASE_URL",
+            Some("UPSTAGE_BASE_URL"),
             "https://api.upstage.ai/v1",
             &["UPSTAGE_API_KEY"],
         ),
+        "coreweave" => (
+            None,
+            "https://api.inference.wandb.ai/v1",
+            &["COREWEAVE_API_KEY"],
+        ),
+        "together" => (
+            Some("TOGETHER_BASE_URL"),
+            "https://api.together.ai/v1",
+            &["TOGETHER_API_KEY"],
+        ),
+        "reka" => (
+            Some("REKA_BASE_URL"),
+            "https://api.reka.ai/v1",
+            &["REKA_API_KEY"],
+        ),
         "xiaomi" => (
-            "XIAOMI_BASE_URL",
+            Some("XIAOMI_BASE_URL"),
             "https://api.xiaomimimo.com/v1",
             &["XIAOMI_API_KEY"],
         ),
         "tencent-tokenhub" => (
-            "TOKENHUB_BASE_URL",
+            Some("TOKENHUB_BASE_URL"),
             "https://tokenhub.tencentmaas.com/v1",
             &["TOKENHUB_API_KEY"],
         ),
@@ -184,8 +200,8 @@ fn openai_compatible_catalog_credentials(provider: &str) -> Option<(String, Stri
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
     })?;
-    let base_url = std::env::var(base_env)
-        .ok()
+    let base_url = base_env
+        .and_then(|name| std::env::var(name).ok())
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| default_base.to_string());
@@ -199,7 +215,12 @@ fn openai_compatible_models_url(base_url: &str) -> String {
     )
 }
 
-async fn fetch_openai_compatible_live_models(base_url: &str, api_key: Option<&str>) -> Vec<String> {
+/// `provider` selects the rows its picker keeps (see [`catalog_model_ids`]).
+async fn fetch_openai_compatible_live_models(
+    provider: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Vec<String> {
     if cfg!(test) {
         return Vec::new();
     }
@@ -209,10 +230,10 @@ async fn fetch_openai_compatible_live_models(base_url: &str, api_key: Option<&st
     if let Some(key) = api_key.map(str::trim).filter(|v| !v.is_empty()) {
         request = request.bearer_auth(key);
     }
-    fetch_model_catalog_ids(request).await
+    fetch_model_catalog_ids(provider, request).await
 }
 
-async fn fetch_model_catalog_ids(request: reqwest::RequestBuilder) -> Vec<String> {
+async fn fetch_model_catalog_ids(provider: &str, request: reqwest::RequestBuilder) -> Vec<String> {
     let response = match request.send().await {
         Ok(resp) => resp,
         Err(_) => return Vec::new(),
@@ -224,21 +245,78 @@ async fn fetch_model_catalog_ids(request: reqwest::RequestBuilder) -> Vec<String
         Ok(v) => v,
         Err(_) => return Vec::new(),
     };
-    let mut models = payload
+    catalog_model_ids(provider, &payload)
+}
+
+/// The model ids a `/models` payload offers `provider`'s picker, trimmed and
+/// without case-insensitive repeats. Together keeps only chat models (a row
+/// without a `type` counts as chat) and Reka only models that can run an agent
+/// turn, with its preferred models first; other providers keep every row.
+fn catalog_model_ids(provider: &str, payload: &Value) -> Vec<String> {
+    let rows = payload
         .get("data")
         .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row.get("id").and_then(Value::as_str))
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(ToString::to_string)
-                .collect::<Vec<String>>()
-        })
+        .map(Vec::as_slice)
         .unwrap_or_default();
+    let keep = |row: &&Value| match provider {
+        "together" => match row.get("type") {
+            None | Some(Value::Null) => true,
+            Some(kind) => matches!(kind.as_str(), Some("chat" | "")),
+        },
+        "reka" => reka_agent_capable(row),
+        _ => true,
+    };
+    let mut models: Vec<String> = rows
+        .iter()
+        .filter(keep)
+        .filter_map(|row| row.get("id").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    if provider == "reka" {
+        // Reka's bundled models lead in their own order (upstream's picker
+        // order); a stable sort keeps the listing's order for the rest.
+        let preferred = provider_curated_models("reka");
+        models.sort_by_key(|id| {
+            preferred
+                .iter()
+                .position(|model| *model == id.as_str())
+                .unwrap_or(preferred.len())
+        });
+    }
     let mut seen = HashSet::new();
     models.retain(|model| seen.insert(model.to_ascii_lowercase()));
     models
+}
+
+/// Upstream Reka plugin's `agent_capable`: an exact, well-formed id, not marked
+/// unready, text output when outputs are listed, a whole-number context of at
+/// least 64,000 tokens and declared tool support. A field the row leaves out
+/// counts as undeclared, never as support.
+fn reka_agent_capable(row: &Value) -> bool {
+    const MINIMUM_CONTEXT: u64 = 64_000;
+    let strings = |field: &str| -> Vec<&str> {
+        row.get(field)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let well_formed_id = row.get("id").and_then(Value::as_str).is_some_and(|id| {
+        (1..=128).contains(&id.chars().count())
+            && id
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
+    });
+    let outputs = strings("output_modalities");
+    well_formed_id
+        && row.get("is_ready") != Some(&Value::Bool(false))
+        && (outputs.is_empty() || outputs.contains(&"text"))
+        && row
+            .get("context_length")
+            .and_then(Value::as_u64)
+            .is_some_and(|context| context >= MINIMUM_CONTEXT)
+        && strings("supported_features").contains(&"tools")
 }
 
 async fn resolve_nous_catalog_endpoint_and_token() -> Option<(String, String)> {
@@ -302,7 +380,7 @@ async fn fetch_nous_live_models() -> Vec<String> {
         return Vec::new();
     };
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    fetch_model_catalog_ids(reqwest::Client::new().get(url).bearer_auth(token)).await
+    fetch_model_catalog_ids("nous", reqwest::Client::new().get(url).bearer_auth(token)).await
 }
 
 #[cfg(test)]

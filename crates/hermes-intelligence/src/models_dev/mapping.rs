@@ -31,7 +31,7 @@ const PAIRS: &[(&str, &str)] = &[
     ("nvidia", "nvidia"),
     ("groq", "groq"),
     ("mistral", "mistral"),
-    ("togetherai", "togetherai"),
+    ("together", "togetherai"),
     ("perplexity", "perplexity"),
     ("cohere", "cohere"),
 ];
@@ -87,6 +87,8 @@ mod tests {
         assert_eq!(to_models_dev("kimi-coding"), Some("kimi-for-coding"));
         assert_eq!(to_models_dev("gemini"), Some("google"));
         assert_eq!(to_models_dev("xiaomi"), Some("xiaomi"));
+        assert_eq!(to_models_dev("together"), Some("togetherai"));
+        assert_eq!(to_hermes("togetherai"), Some("together"));
         assert_eq!(to_models_dev("nonexistent"), None);
     }
 

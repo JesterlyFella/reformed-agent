@@ -177,6 +177,9 @@ pub fn provider_picker_description(provider: &str) -> &'static str {
             "deepinfra" => "DeepInfra (100+ open models, pay-per-use)",
             "fireworks" => "Fireworks AI (OpenAI-compatible direct model API)",
             "upstage" => "Upstage Solar (Solar API)",
+            "coreweave" => "CoreWeave Inference (OpenAI-compatible serverless inference)",
+            "together" => "Together AI (Chat models on Together AI)",
+            "reka" => "Reka (OpenAI-compatible API for open-weight models)",
             "gmi" => "GMI Cloud (Multi-model direct API)",
             "kilocode" => "Kilo Code (Kilo Gateway API)",
             "opencode-zen" => "OpenCode Zen (Curated models, pay-as-you-go)",
@@ -370,7 +373,8 @@ pub async fn provider_model_ids_for_config(provider: &str, config: &GatewayConfi
             let should_probe =
                 provider_cfg.discover_models && (api_key.is_some() || configured_models.is_empty());
             if should_probe {
-                let live = fetch_openai_compatible_live_models(base_url, api_key.as_deref()).await;
+                let live =
+                    fetch_openai_compatible_live_models("", base_url, api_key.as_deref()).await;
                 if !live.is_empty() {
                     return live;
                 }
@@ -419,7 +423,8 @@ pub async fn provider_model_ids_with_client(
         normalized.as_str()
     };
     let curated = provider_curated_models(catalog_provider);
-    if curated.is_empty() {
+    // CoreWeave bundles no models, so its picker is its live catalogue alone.
+    if curated.is_empty() && catalog_provider != "coreweave" {
         return Vec::new();
     }
     if catalog_provider == MOA_PROVIDER {
@@ -500,7 +505,7 @@ pub async fn provider_model_ids_with_client(
         if !huggingface_live_catalog_disabled() {
             let (base_url, token) = resolve_huggingface_catalog_endpoint_and_token();
             let live =
-                fetch_openai_compatible_live_models(base_url.as_str(), token.as_deref()).await;
+                fetch_openai_compatible_live_models("", base_url.as_str(), token.as_deref()).await;
             for model in live.into_iter().take(huggingface_catalog_limit()) {
                 let key = model.to_ascii_lowercase();
                 if seen.insert(key) {
@@ -520,12 +525,21 @@ pub async fn provider_model_ids_with_client(
         merged
     } else if matches!(
         catalog_provider,
-        "gmi" | "arcee" | "xiaomi" | "tencent-tokenhub" | "deepinfra" | "upstage"
+        "gmi"
+            | "arcee"
+            | "xiaomi"
+            | "tencent-tokenhub"
+            | "deepinfra"
+            | "upstage"
+            | "coreweave"
+            | "together"
+            | "reka"
     ) {
         let live = if let Some((base_url, token)) =
             openai_compatible_catalog_credentials(catalog_provider)
         {
-            fetch_openai_compatible_live_models(base_url.as_str(), Some(&token)).await
+            fetch_openai_compatible_live_models(catalog_provider, base_url.as_str(), Some(&token))
+                .await
         } else {
             Vec::new()
         };
@@ -537,6 +551,7 @@ pub async fn provider_model_ids_with_client(
         let mut seen: HashSet<String> = HashSet::new();
         let mut merged: Vec<String> = Vec::new();
         let live = fetch_openai_compatible_live_models(
+            "",
             base_url.as_str(),
             local_provider_api_key(catalog_provider).as_deref(),
         )
@@ -1646,6 +1661,65 @@ mod tests {
             &["SHARED-MODEL", "curated-only"],
         );
         assert_eq!(merged, vec!["gmi-live-1", "shared-model", "curated-only"]);
+    }
+
+    #[tokio::test]
+    async fn catalogue_plugin_providers_list_their_bundled_or_cached_models() {
+        let _guard = test_env_lock::lock_async().await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let _catalog = ScopedCatalogEnv::new(tmp.path());
+        let _keys = test_env_lock::EnvGuard::capture(&[
+            "COREWEAVE_API_KEY",
+            "TOGETHER_API_KEY",
+            "REKA_API_KEY",
+        ]);
+        for key in ["COREWEAVE_API_KEY", "TOGETHER_API_KEY", "REKA_API_KEY"] {
+            std::env::remove_var(key);
+        }
+
+        assert_eq!(
+            provider_model_ids("togetherai").await,
+            [
+                "deepseek-ai/DeepSeek-V4.1-Flash",
+                "moonshotai/Kimi-K3",
+                "zai-org/GLM-5.3",
+                "Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8",
+                "openai/gpt-oss-120b",
+            ]
+        );
+        assert_eq!(
+            provider_model_ids("reka-ai").await,
+            [
+                "qwen3.8-27b",
+                "glm5.3-flash",
+                "deepseek41-flash",
+                "qwen3.6-27b"
+            ]
+        );
+        // CoreWeave bundles no models: nothing to offer until a listing succeeds.
+        assert!(provider_curated_models("coreweave").is_empty());
+        assert!(curated_provider_slugs().contains(&"coreweave"));
+        assert!(provider_model_ids("coreweave").await.is_empty());
+        // A saved listing still reaches its picker, unlike a provider unknown
+        // to the curated table.
+        persist_provider_catalog_cache("coreweave", &["cw-listed".to_string()]);
+        persist_provider_catalog_cache("fixture-unlisted", &["fixture".to_string()]);
+        assert_eq!(provider_model_ids("coreweave").await, ["cw-listed"]);
+        assert!(provider_model_ids("fixture-unlisted").await.is_empty());
+
+        for (provider, description) in [
+            (
+                "coreweave",
+                "CoreWeave Inference (OpenAI-compatible serverless inference)",
+            ),
+            ("together", "Together AI (Chat models on Together AI)"),
+            (
+                "reka",
+                "Reka (OpenAI-compatible API for open-weight models)",
+            ),
+        ] {
+            assert_eq!(provider_picker_description(provider), description);
+        }
     }
 }
 

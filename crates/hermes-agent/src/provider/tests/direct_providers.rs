@@ -213,7 +213,16 @@ fn gmi_and_xai_requests_carry_upstreams_user_agents() {
             "{profile}"
         );
     }
+    for profile in ["together", "together-ai", "togetherai"] {
+        assert_eq!(
+            user_agent(profile).as_deref(),
+            Some("HermesAgent (hermes-together-provider)"),
+            "{profile}"
+        );
+    }
     assert_eq!(user_agent("deepinfra"), None);
+    assert_eq!(user_agent("coreweave"), None);
+    assert_eq!(user_agent("reka"), None);
 }
 
 #[test]
@@ -287,4 +296,48 @@ fn nvidia_tool_messages_drop_name_and_tool_name() {
         assert_eq!(body["messages"][0]["name"], "ryan", "{profile}");
     }
     assert_eq!(body_for("openrouter")["messages"][1]["name"], "terminal");
+}
+
+#[test]
+fn reka_sends_a_top_level_effort_only_for_hermes_levels() {
+    let body = |extra: serde_json::Value| {
+        direct_provider_body("reka", "qwen3.8-27b", Some(&extra))
+    };
+    for (extra, expected) in [
+        (serde_json::json!({"reasoning_config": {"effort": " High "}}), "high"),
+        (serde_json::json!({"reasoning": {"effort": "minimal"}}), "minimal"),
+        (serde_json::json!({"reasoning_config": {"effort": "xhigh"}}), "xhigh"),
+        (serde_json::json!({"reasoning_config": {"effort": "max"}}), "max"),
+        // Reka has no `ultra`; its strongest level goes instead.
+        (serde_json::json!({"reasoning_config": {"effort": "ultra"}}), "max"),
+        (serde_json::json!({"reasoning_config": {"effort": "none"}}), "none"),
+        (serde_json::json!({"reasoning_config": {"enabled": false, "effort": "high"}}), "none"),
+        (serde_json::json!({"reasoning_effort": "low"}), "low"),
+    ] {
+        let sent = body(extra.clone());
+        assert_eq!(sent["reasoning_effort"], expected, "{extra}");
+        assert!(sent.get("reasoning").is_none(), "{extra}");
+        assert!(sent.get("reasoning_config").is_none(), "{extra}");
+    }
+    for extra in [
+        serde_json::json!({}),
+        serde_json::json!({"reasoning_config": {"enabled": true}}),
+        serde_json::json!({"reasoning_config": {"effort": "turbo"}}),
+        serde_json::json!({"reasoning_config": {"effort": ""}}),
+    ] {
+        let sent = body(extra.clone());
+        assert!(sent.get("reasoning_effort").is_none(), "{extra}");
+        assert!(sent.get("reasoning").is_none(), "{extra}");
+    }
+    let unset = direct_provider_body("reka-ai", "qwen3.8-27b", None);
+    assert!(unset.get("reasoning_effort").is_none());
+}
+
+#[test]
+fn coreweave_and_together_pass_reasoning_through_unchanged() {
+    let extra = serde_json::json!({"reasoning_effort": "high"});
+    for profile in ["coreweave", "together"] {
+        let sent = direct_provider_body(profile, "m", Some(&extra));
+        assert_eq!(sent["reasoning_effort"], "high", "{profile}");
+    }
 }

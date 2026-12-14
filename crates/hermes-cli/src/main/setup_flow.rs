@@ -96,6 +96,9 @@ const SETUP_ARCEE_ENV_KEYS: &[&str] = &["ARCEEAI_API_KEY", "ARCEE_API_KEY"];
 const SETUP_DEEPINFRA_ENV_KEYS: &[&str] = &["DEEPINFRA_API_KEY"];
 const SETUP_FIREWORKS_ENV_KEYS: &[&str] = &["FIREWORKS_API_KEY"];
 const SETUP_UPSTAGE_ENV_KEYS: &[&str] = &["UPSTAGE_API_KEY"];
+const SETUP_COREWEAVE_ENV_KEYS: &[&str] = &["COREWEAVE_API_KEY"];
+const SETUP_TOGETHER_ENV_KEYS: &[&str] = &["TOGETHER_API_KEY"];
+const SETUP_REKA_ENV_KEYS: &[&str] = &["REKA_API_KEY"];
 const SETUP_DEEPSEEK_ENV_KEYS: &[&str] = &["DEEPSEEK_API_KEY"];
 const SETUP_HUGGINGFACE_ENV_KEYS: &[&str] = &["HF_TOKEN"];
 const SETUP_GMI_ENV_KEYS: &[&str] = &["GMI_API_KEY"];
@@ -361,6 +364,23 @@ const SETUP_MODEL_OPTIONS: &[SetupModelOption] = &[
         model: "upstage:solar-pro3",
         label: "Upstage Solar",
     },
+    // Upstream's CoreWeave plugin names no default model: setup lists the
+    // account's models, or asks for an ID when the listing is empty.
+    SetupModelOption {
+        provider: "coreweave",
+        model: "coreweave:model-id",
+        label: "CoreWeave Inference",
+    },
+    SetupModelOption {
+        provider: "together",
+        model: "together:deepseek-ai/DeepSeek-V4.1-Flash",
+        label: "Together AI",
+    },
+    SetupModelOption {
+        provider: "reka",
+        model: "reka:qwen3.8-27b",
+        label: "Reka",
+    },
     SetupModelOption {
         provider: "xiaomi",
         model: "xiaomi:mimo-v2.5-pro",
@@ -560,6 +580,9 @@ fn setup_provider_display(provider: &str) -> &'static str {
         "deepinfra" => "DeepInfra",
         "fireworks" => "Fireworks AI",
         "upstage" => "Upstage Solar",
+        "coreweave" => "CoreWeave Inference",
+        "together" => "Together AI",
+        "reka" => "Reka",
         "bedrock" => "AWS Bedrock",
         "vertex" => "Google Vertex AI",
         "copilot" => "GitHub Copilot",
@@ -615,6 +638,9 @@ fn setup_provider_env_keys(provider: &str) -> &'static [&'static str] {
         "deepinfra" => SETUP_DEEPINFRA_ENV_KEYS,
         "fireworks" => SETUP_FIREWORKS_ENV_KEYS,
         "upstage" => SETUP_UPSTAGE_ENV_KEYS,
+        "coreweave" => SETUP_COREWEAVE_ENV_KEYS,
+        "together" => SETUP_TOGETHER_ENV_KEYS,
+        "reka" => SETUP_REKA_ENV_KEYS,
         "bedrock" => SETUP_BEDROCK_ENV_KEYS,
         "vertex" => SETUP_VERTEX_ENV_KEYS,
         "copilot" => SETUP_COPILOT_ENV_KEYS,
@@ -665,6 +691,9 @@ fn setup_provider_default_base_url(provider: &str) -> Option<&'static str> {
         "deepinfra" => Some("https://api.deepinfra.com/v1/openai"),
         "fireworks" => Some("https://api.fireworks.ai/inference/v1"),
         "upstage" => Some("https://api.upstage.ai/v1"),
+        "coreweave" => Some("https://api.inference.wandb.ai/v1"),
+        "together" => Some("https://api.together.ai/v1"),
+        "reka" => Some("https://api.reka.ai/v1"),
         "copilot" => Some("https://api.githubcopilot.com"),
         "huggingface" => Some("https://router.huggingface.co/v1"),
         "kilocode" => Some("https://api.kilo.ai/api/gateway"),

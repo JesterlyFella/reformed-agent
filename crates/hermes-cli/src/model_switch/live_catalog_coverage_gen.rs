@@ -34,7 +34,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
         .mount(&server)
         .await;
 
-    let ids = fetch_model_catalog_ids(client.get(format!("{}/models", server.uri()))).await;
+    let ids = fetch_model_catalog_ids("", client.get(format!("{}/models", server.uri()))).await;
     assert_eq!(ids, ["Zeta-vision", "beta"]);
 
     for (route, response) in [
@@ -57,7 +57,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
             .expect(1)
             .mount(&server)
             .await;
-        let models = fetch_model_catalog_ids(client.get(format!("{}{route}", server.uri()))).await;
+        let models = fetch_model_catalog_ids("", client.get(format!("{}{route}", server.uri()))).await;
         assert!(models.is_empty(), "{route} returned {models:?}");
     }
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -72,7 +72,7 @@ async fn model_catalog_filters_ids_and_returns_empty_on_failures() {
         drop(socket);
     };
     let (models, ()) = tokio::join!(
-        fetch_model_catalog_ids(client.get(format!("http://{addr}/models"))),
+        fetch_model_catalog_ids("", client.get(format!("http://{addr}/models"))),
         disconnect
     );
     assert!(models.is_empty());
@@ -209,6 +209,146 @@ fn deepinfra_catalog_credentials_use_env_token_and_base_url() {
         ))
     );
     assert_eq!(missing_token_result, None);
+}
+
+#[test]
+fn catalogue_plugin_catalog_credentials_use_their_env_vars() {
+    if run_isolated("catalogue_plugin_catalog_credentials_use_their_env_vars") {
+        return;
+    }
+
+    let names = [
+        "COREWEAVE_API_KEY",
+        "TOGETHER_API_KEY",
+        "TOGETHER_BASE_URL",
+        "REKA_API_KEY",
+        "REKA_BASE_URL",
+    ];
+    let previous: Vec<_> = names.iter().map(|name| std::env::var(name).ok()).collect();
+    for name in names {
+        remove_env(name);
+    }
+    let missing: Vec<_> = ["coreweave", "together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    set_env("COREWEAVE_API_KEY", " cw-token ");
+    set_env("TOGETHER_API_KEY", "tg-token");
+    set_env("REKA_API_KEY", "rk-token");
+    let defaults: Vec<_> = ["coreweave", "together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    set_env("TOGETHER_BASE_URL", " https://together.example/v1 ");
+    set_env("REKA_BASE_URL", "https://reka.example/v1");
+    let overrides: Vec<_> = ["together", "reka"]
+        .map(openai_compatible_catalog_credentials)
+        .into();
+
+    for (name, value) in names.into_iter().zip(previous) {
+        restore_env(name, value);
+    }
+
+    assert_eq!(missing, [None, None, None]);
+    let pair = |url: &str, token: &str| Some((url.to_string(), token.to_string()));
+    assert_eq!(
+        defaults,
+        [
+            pair("https://api.inference.wandb.ai/v1", "cw-token"),
+            pair("https://api.together.ai/v1", "tg-token"),
+            pair("https://api.reka.ai/v1", "rk-token"),
+        ]
+    );
+    assert_eq!(
+        overrides,
+        [
+            pair("https://together.example/v1", "tg-token"),
+            pair("https://reka.example/v1", "rk-token"),
+        ]
+    );
+}
+
+#[test]
+fn together_catalog_keeps_only_chat_models() {
+    let payload = json!({"data": [
+        {"id": "chat-model", "type": "chat"},
+        {"id": "untyped-model"},
+        {"id": "null-typed-model", "type": null},
+        {"id": "blank-typed-model", "type": ""},
+        {"id": "embedding-model", "type": "embedding"},
+        {"id": "image-model", "type": "image"},
+        {"id": "numeric-typed-model", "type": 5},
+        {"id": "Chat-Model", "type": "chat"}
+    ]});
+    assert_eq!(
+        catalog_model_ids("together", &payload),
+        [
+            "chat-model",
+            "untyped-model",
+            "null-typed-model",
+            "blank-typed-model"
+        ]
+    );
+    // Other providers keep every row.
+    assert_eq!(catalog_model_ids("coreweave", &payload).len(), 7);
+    assert!(catalog_model_ids("together", &json!([{"id": "bare-list"}])).is_empty());
+}
+
+#[test]
+fn reka_catalog_keeps_agent_capable_models_preferred_first() {
+    let row = |id: &str| {
+        json!({
+            "id": id,
+            "context_length": 64_000,
+            "supported_features": ["tools"],
+        })
+    };
+    let with = |id: &str, field: &str, value: Value| {
+        let mut entry = row(id);
+        entry[field] = value;
+        entry
+    };
+    let payload = json!({"data": [
+        row("listed-first"),
+        row("qwen3.6-27b"),
+        with("ready", "is_ready", json!(true)),
+        with("glm5.3-flash", "output_modalities", json!(["text", "image"])),
+        row("qwen3.8-27b"),
+        with("unlisted-outputs", "output_modalities", json!([])),
+        row("q_w.e:n-1"),
+        row("\u{00e9}t\u{00e9}"),
+        row(&"m".repeat(128)),
+        row("listed-first"),
+        with("unready", "is_ready", json!(false)),
+        with("image-only", "output_modalities", json!(["image"])),
+        with("short-context", "context_length", json!(63_999)),
+        with("float-context", "context_length", json!(64_000.0)),
+        with("bool-context", "context_length", json!(true)),
+        with("text-context", "context_length", json!("64000")),
+        with("no-tools", "supported_features", json!(["reasoning"])),
+        with("odd-tools", "supported_features", json!("tools")),
+        {"id": "no-context", "supported_features": ["tools"]},
+        row(" spaced "),
+        row("slash/model"),
+        row(""),
+        row(&"m".repeat(129)),
+        json!({"context_length": 64_000, "supported_features": ["tools"]}),
+        json!("not-a-row")
+    ]});
+    assert_eq!(
+        catalog_model_ids("reka", &payload),
+        [
+            "qwen3.8-27b".to_string(),
+            "glm5.3-flash".to_string(),
+            "qwen3.6-27b".to_string(),
+            "listed-first".to_string(),
+            "ready".to_string(),
+            "unlisted-outputs".to_string(),
+            "q_w.e:n-1".to_string(),
+            "\u{00e9}t\u{00e9}".to_string(),
+            "m".repeat(128),
+        ]
+    );
 }
 
 #[test]
