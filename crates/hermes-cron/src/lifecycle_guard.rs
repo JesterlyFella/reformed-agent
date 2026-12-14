@@ -296,3 +296,11 @@ mod tests;
 #[cfg(test)]
 #[path = "lifecycle_guard/walk_tests.rs"]
 mod walk_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_guard/job_tests.rs"]
+mod job_tests;
+
+#[cfg(test)]
+#[path = "lifecycle_guard/walk_limit_tests.rs"]
+mod walk_limit_tests;
