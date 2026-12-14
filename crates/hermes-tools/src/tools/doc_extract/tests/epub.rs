@@ -50,4 +50,13 @@ fn epub_errors_name_the_problem() {
         epub(&empty).unwrap_err(),
         "EPUB contains no extractable text"
     );
+    let broken = zip_of(&[
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfile full-path="p.opf"/></container>"#,
+        ),
+        ("p.opf", "<package><manifest></spine></package>"),
+    ]);
+    let error = epub(&broken).unwrap_err();
+    assert!(error.starts_with("Malformed XML in p.opf"), "{error}");
 }
