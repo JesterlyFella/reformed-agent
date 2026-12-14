@@ -1208,6 +1208,8 @@ mod tests {
         }
     }
 
+    mod budget_boundary_tests;
+    mod policy_boundary_tests;
     mod url_fetch_edge_tests;
     pub(super) mod url_fetch_tests;
     mod url_policy_tests;
