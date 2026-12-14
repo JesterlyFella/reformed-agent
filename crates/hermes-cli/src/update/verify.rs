@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use hermes_core::AgentError;
 
-use super::{refused, DEFAULT_REPO};
+use super::{DEFAULT_REPO, refused};
 
 /// The first `name` in an absolute `PATH` folder; relative entries such as `.` are skipped.
 pub(super) fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
@@ -42,7 +42,7 @@ pub(super) async fn run(
                 return tokio::time::timeout_at(deadline, child.wait_with_output())
                     .await
                     .map_err(|_| expired())?
-                    .map_err(|e| format!("could not run ({e})"))
+                    .map_err(|e| format!("could not run ({e})"));
             }
             Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && delay <= 80 => {
                 let wake = tokio::time::Instant::now() + Duration::from_millis(delay);

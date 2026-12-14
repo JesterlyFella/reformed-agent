@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use hermes_core::AgentError;
 
-use super::{refused, MAX_REDIRECTS};
+use super::{MAX_REDIRECTS, refused};
 
 /// A client that attaches no token, cookie or credential and follows redirects only to
 /// `hosts`, over HTTPS unless `https_only` is off (tests serve plain HTTP).
