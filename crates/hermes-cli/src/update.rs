@@ -297,7 +297,7 @@ impl Updater {
                 return Err(refused(format!(
                     "{tag:?} is a prerelease or not a plain MAJOR.MINOR.PATCH release; \
                      install it with scripts/install.sh if you want it"
-                )));
+                )))
             }
         };
         if newest == current {
