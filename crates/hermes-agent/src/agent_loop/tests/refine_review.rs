@@ -53,6 +53,8 @@ mod refine_review {
         assert!(focused.ends_with("general instructions above:\nnaming rules"));
     }
 
+    // The environment lock is held for the whole test, as in the bedrock tests.
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn refine_runs_the_review_now_and_adds_skills_only_with_skill_manage() {
         let _lock = env_test_lock();
