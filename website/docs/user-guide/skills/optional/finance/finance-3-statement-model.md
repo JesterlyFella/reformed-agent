@@ -14,7 +14,7 @@ Build fully-integrated 3-statement models (IS, BS, CF) in Excel with working cap
 
 | | |
 |---|---|
-| Source | Optional — install with `hermes skills install official/finance/3-statement-model` |
+| Source | Optional — install with `reformed skills install yungSNAT/reformed-agent/optional-skills/finance/3-statement-model` |
 | Path | `optional-skills/finance/3-statement-model` |
 | Version | `1.0.0` |
 | Author | Anthropic (adapted by Nous Research) |
@@ -26,8 +26,10 @@ Build fully-integrated 3-statement models (IS, BS, CF) in Excel with working cap
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 ## Environment
 

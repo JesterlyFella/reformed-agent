@@ -14,7 +14,7 @@ Index a codebase with GitNexus and serve an interactive knowledge graph via web 
 
 | | |
 |---|---|
-| Source | Optional — install with `hermes skills install official/research/gitnexus-explorer` |
+| Source | Optional — install with `reformed skills install yungSNAT/reformed-agent/optional-skills/research/gitnexus-explorer` |
 | Path | `optional-skills/research/gitnexus-explorer` |
 | Version | `1.0.0` |
 | Author | Hermes Agent + Teknium |
@@ -26,8 +26,10 @@ Index a codebase with GitNexus and serve an interactive knowledge graph via web 
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # GitNexus Explorer
 

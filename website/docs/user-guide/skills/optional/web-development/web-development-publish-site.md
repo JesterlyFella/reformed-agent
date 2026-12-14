@@ -14,7 +14,7 @@ Versioned site deploys to GitHub/Cloudflare/Netlify Pages.
 
 | | |
 |---|---|
-| Source | Optional — install with `hermes skills install official/web-development/publish-site` |
+| Source | Optional — install with `reformed skills install yungSNAT/reformed-agent/optional-skills/web-development/publish-site` |
 | Path | `optional-skills/web-development/publish-site` |
 | Version | `1.0.0` |
 | Author | Hermes Agent (Nous Research) |
@@ -25,8 +25,10 @@ Versioned site deploys to GitHub/Cloudflare/Netlify Pages.
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # Publish Site
 

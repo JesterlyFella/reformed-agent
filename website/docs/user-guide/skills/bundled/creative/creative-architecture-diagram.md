@@ -14,7 +14,7 @@ Dark-themed SVG architecture/cloud/infra diagrams as HTML.
 
 | | |
 |---|---|
-| Source | Bundled (installed by default) |
+| Source | Bundled — `reformed skills sync` copies it from a source checkout |
 | Path | `skills/creative/architecture-diagram` |
 | Version | `1.0.0` |
 | Author | Cocoon AI (hello@cocoon-ai.com), ported by Hermes Agent |
@@ -26,8 +26,10 @@ Dark-themed SVG architecture/cloud/infra diagrams as HTML.
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # Architecture Diagram Skill
 

@@ -14,7 +14,7 @@ Present property and rental listings as desktop cards.
 
 | | |
 |---|---|
-| Source | Optional — install with `hermes skills install official/productivity/property-listings` |
+| Source | Optional — install with `reformed skills install yungSNAT/reformed-agent/optional-skills/productivity/property-listings` |
 | Path | `optional-skills/productivity/property-listings` |
 | Version | `0.1.0` |
 | Author | Teknium (teknium1), Hermes Agent |
@@ -25,8 +25,10 @@ Present property and rental listings as desktop cards.
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # Property Listings Skill
 

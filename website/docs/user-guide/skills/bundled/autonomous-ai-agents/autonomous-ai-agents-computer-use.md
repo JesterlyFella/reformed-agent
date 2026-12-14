@@ -14,7 +14,7 @@ Drive the desktop background-first; escalate on signal.
 
 | | |
 |---|---|
-| Source | Bundled (installed by default) |
+| Source | Bundled — `reformed skills sync` copies it from a source checkout |
 | Path | `skills/autonomous-ai-agents/computer-use` |
 | Version | `2.1.0` |
 | Author | Francesco Bonacci (f-trycua), Hermes Agent |
@@ -25,8 +25,10 @@ Drive the desktop background-first; escalate on signal.
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # Computer Use (universal, any-model, cross-platform)
 

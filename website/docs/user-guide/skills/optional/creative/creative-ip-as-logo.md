@@ -14,7 +14,7 @@ Design minimal cute IP mascot marks readable at 32px.
 
 | | |
 |---|---|
-| Source | Optional — install with `hermes skills install official/creative/ip-as-logo` |
+| Source | Optional — install with `reformed skills install yungSNAT/reformed-agent/optional-skills/creative/ip-as-logo` |
 | Path | `optional-skills/creative/ip-as-logo` |
 | Version | `1.0.0` |
 | Author | s1dashu (https://github.com/s1dashu, upstream s1dashu/ip-as-logo-skill), ported by Hermes Agent |
@@ -26,8 +26,10 @@ Design minimal cute IP mascot marks readable at 32px.
 ## Reference: full SKILL.md
 
 :::info
-The following is the complete skill definition that Hermes loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
+The following is the complete skill definition that Reformed Agent loads when this skill is triggered. This is what the agent sees as instructions when the skill is active.
 :::
+
+The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
 # IP as Logo Skill
 
