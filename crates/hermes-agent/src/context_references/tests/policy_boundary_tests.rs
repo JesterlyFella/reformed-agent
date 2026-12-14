@@ -5,9 +5,14 @@
 use std::net::IpAddr;
 use std::str::FromStr;
 
+use reqwest::header::{HeaderMap, HeaderValue, LOCATION};
+use url::Url;
+
 use crate::context_references::sanitize_html_to_text;
+use crate::context_references::url_fetch::resolve_redirect_hop;
 use crate::context_references::url_policy::{
-    is_blocked_ip, raw_location_is_unsafe, validate_raw_http_url,
+    is_blocked_ip, raw_location_is_unsafe, validate_hop_url, validate_raw_http_url, UrlFetchError,
+    BLOCKED_REDIRECT_MSG,
 };
 
 fn blocked(raw: &str) -> bool {
@@ -111,6 +116,33 @@ fn raw_url_rejects_c1_controls_and_location_needs_a_real_scheme() {
     // resolved against the current URL and checked again afterwards.
     for loc in ["1abc:foo", "a_b:foo", ":foo", "./x:y"] {
         assert!(!raw_location_is_unsafe(loc), "{loc} is a relative path");
+    }
+}
+
+fn hop(current: &str, loc: &str) -> Result<Url, UrlFetchError> {
+    let mut headers = HeaderMap::new();
+    headers.insert(LOCATION, HeaderValue::from_str(loc).unwrap());
+    resolve_redirect_hop(&Url::parse(current).unwrap(), &headers)
+}
+
+#[test]
+fn relative_location_with_a_colon_resolves_against_the_hop_then_is_validated() {
+    for (loc, expected) in [
+        ("1abc:foo", "https://example.com/dir/1abc:foo"),
+        ("a_b:foo", "https://example.com/dir/a_b:foo"),
+        (":foo", "https://example.com/dir/:foo"),
+        ("./x:y", "https://example.com/dir/x:y"),
+    ] {
+        let next = hop("https://example.com/dir/page", loc).unwrap();
+        assert_eq!(next.as_str(), expected, "Location: {loc}");
+        // The fetch loop requests `next` directly; it must pass the hop policy.
+        assert_eq!(validate_hop_url(next.as_str(), true), Ok(next));
+        // The same reference from a blocked host keeps that host and is refused.
+        assert_eq!(
+            hop("http://127.0.0.1/dir/page", loc),
+            Err(UrlFetchError::Blocked(BLOCKED_REDIRECT_MSG)),
+            "Location: {loc}"
+        );
     }
 }
 

@@ -105,6 +105,39 @@ async fn zero_byte_limit_means_unlimited_for_declared_and_streamed_bodies() {
 }
 
 #[tokio::test]
+async fn zero_byte_limit_streams_a_chunked_body_past_the_default_limit() {
+    // No Content-Length, so only the streamed byte count could stop the read.
+    let mut raw =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".to_vec();
+    let mut expected = Vec::new();
+    for fill in [b'a', b'b', b'c'] {
+        let chunk = vec![fill; 256 * 1024];
+        raw.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+        raw.extend_from_slice(&chunk);
+        raw.extend_from_slice(b"\r\n");
+        expected.extend_from_slice(&chunk);
+    }
+    raw.extend_from_slice(b"0\r\n\r\n");
+    assert!(expected.len() > 512 * 1024);
+    let (addr, _, srv) = spawn_http_sequence(vec![raw]).await;
+    let url = format!("http://fetch.example.test:{}/big", addr.port());
+    let got = fetch_url_bytes(
+        &client_for(addr),
+        &url,
+        UrlFetchOptions::new(0),
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+    srv.await.unwrap();
+    assert_eq!(got.len(), expected.len());
+    assert!(
+        got == expected,
+        "chunked body arrived incomplete or out of order"
+    );
+}
+
+#[tokio::test]
 async fn redirect_past_the_limit_is_not_followed_or_resolved() {
     // The Location would be blocked if it were resolved; past the limit it is
     // never read, so the error is the redirect count.
