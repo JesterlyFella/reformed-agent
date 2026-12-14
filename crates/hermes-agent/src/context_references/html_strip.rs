@@ -21,23 +21,25 @@ fn raw_text_tag(after_lt: &[u8]) -> Option<&'static [u8]> {
 }
 
 fn skip_comment(bytes: &[u8], start: usize) -> usize {
-    let mut j = start + 4;
-    if bytes.get(j) == Some(&b'>') {
-        return j + 1;
+    let body = start + 4;
+    if bytes.get(body) == Some(&b'>') {
+        return body + 1;
     }
-    if bytes.get(j..j + 2) == Some(b"->") {
-        return j + 2;
+    if bytes.get(body..body + 2) == Some(b"->") {
+        return body + 2;
     }
-    while j < bytes.len() {
-        if bytes.get(j..j + 3) == Some(b"-->") {
-            return j + 3;
-        }
-        if bytes.get(j..j + 4) == Some(b"--!>") {
-            return j + 4;
-        }
-        j += 1;
-    }
-    bytes.len()
+    (body..bytes.len())
+        .find_map(|j| {
+            let rest = &bytes[j..];
+            if rest.starts_with(b"-->") {
+                Some(j + 3)
+            } else if rest.starts_with(b"--!>") {
+                Some(j + 4)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(bytes.len())
 }
 
 #[derive(Clone, Copy)]
@@ -66,11 +68,10 @@ fn skip_tag(bytes: &[u8], start: usize) -> (usize, bool) {
             AttrState::TagName | AttrState::BeforeName if ws || ch == b'/' => AttrState::BeforeName,
             AttrState::TagName => state,
             AttrState::BeforeName => AttrState::Name,
-            // Whitespace after a name keeps the next `=` assigning to it.
-            AttrState::Name if ws => state,
             AttrState::Name => match ch {
                 b'=' => AttrState::BeforeValue,
                 b'/' => AttrState::BeforeName,
+                // Whitespace after a name keeps the next `=` assigning to it.
                 _ => state,
             },
             AttrState::BeforeValue => match ch {
@@ -102,29 +103,27 @@ fn is_bogus_comment_start(after_lt: &[u8]) -> bool {
     }
 }
 
-fn skip_raw_text(bytes: &[u8], mut j: usize, tag: &[u8]) -> usize {
-    let need = 2 + tag.len();
-    while j + need < bytes.len() {
-        if bytes[j] == b'<'
-            && bytes[j + 1] == b'/'
-            && bytes[j + 2..j + need].eq_ignore_ascii_case(tag)
-            && is_tag_delim(bytes[j + need])
-        {
-            return skip_tag(bytes, j).0;
-        }
-        j += 1;
-    }
-    bytes.len()
+fn skip_raw_text(bytes: &[u8], from: usize, tag: &[u8]) -> usize {
+    (from..bytes.len())
+        .find(|&j| {
+            bytes[j..]
+                .strip_prefix(b"</")
+                .and_then(|rest| rest.split_at_checked(tag.len()))
+                .is_some_and(|(name, rest)| {
+                    name.eq_ignore_ascii_case(tag) && rest.first().is_some_and(|&b| is_tag_delim(b))
+                })
+        })
+        .map_or(bytes.len(), |j| skip_tag(bytes, j).0)
 }
 
 pub(super) fn strip_html_to_text(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
+    // Markup before `text_start` has been consumed; iterating over `<`
+    // positions (not a hand-advanced index) guarantees the scan ends.
     let mut text_start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] != b'<' {
-            i += 1;
+    for i in (0..bytes.len()).filter(|&i| bytes[i] == b'<') {
+        if i < text_start {
             continue;
         }
         let next = if bytes[i..].starts_with(b"<!--") {
@@ -142,12 +141,10 @@ pub(super) fn strip_html_to_text(input: &str) -> String {
                 _ => after_open,
             }
         } else {
-            i += 1;
             continue;
         };
         out.push_str(&input[text_start..i]);
         out.push(' ');
-        i = next;
         text_start = next;
     }
     out.push_str(&input[text_start..]);
