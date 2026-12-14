@@ -353,8 +353,16 @@ detect_target() {
   case "$arch" in
     x86_64|amd64) arch="x86_64" ;;
     arm64|aarch64) arch="aarch64" ;;
+    # Linux only, where these have only a static musl archive.
+    armv7l|armv7) arch="armv7-musl" ;;
+    i686|i386) arch="i686-musl" ;;
+    riscv64) arch="riscv64-musl" ;;
     *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
   esac
+  if [[ "$os" == "macos" && "$arch" == *-musl ]]; then
+    echo "Unsupported arch on macOS: $(uname -m)" >&2
+    exit 1
+  fi
 
   echo "${os}-${arch}"
 }

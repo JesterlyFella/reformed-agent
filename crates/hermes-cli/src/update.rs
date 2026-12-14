@@ -35,6 +35,14 @@ const ASSET: Option<&str> = Some("reformed-agent-linux-x86_64.tar.gz");
 const ASSET: Option<&str> = Some("reformed-agent-linux-x86_64-musl.tar.gz");
 #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
 const ASSET: Option<&str> = Some("reformed-agent-linux-aarch64.tar.gz");
+#[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "musl"))]
+const ASSET: Option<&str> = Some("reformed-agent-linux-aarch64-musl.tar.gz");
+#[cfg(all(target_os = "linux", target_arch = "arm", target_env = "musl"))]
+const ASSET: Option<&str> = Some("reformed-agent-linux-armv7-musl.tar.gz");
+#[cfg(all(target_os = "linux", target_arch = "riscv64", target_env = "musl"))]
+const ASSET: Option<&str> = Some("reformed-agent-linux-riscv64-musl.tar.gz");
+#[cfg(all(target_os = "linux", target_arch = "x86", target_env = "musl"))]
+const ASSET: Option<&str> = Some("reformed-agent-linux-i686-musl.tar.gz");
 #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
 const ASSET: Option<&str> = Some("reformed-agent-macos-x86_64.tar.gz");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -43,6 +51,16 @@ const ASSET: Option<&str> = Some("reformed-agent-macos-aarch64.tar.gz");
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
     all(target_os = "linux", target_arch = "x86_64", target_env = "musl"),
     all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"),
+    all(
+        target_os = "linux",
+        target_env = "musl",
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "riscv64",
+            target_arch = "x86"
+        )
+    ),
     all(
         target_os = "macos",
         any(target_arch = "x86_64", target_arch = "aarch64")

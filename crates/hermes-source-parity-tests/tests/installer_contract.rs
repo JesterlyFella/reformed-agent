@@ -104,7 +104,7 @@ case "$url" in
     : > "$out"
     name=reformed-agent
     [ "${HERMES_FAKE_ARCHIVE:-}" = "legacy" ] && name=hermes
-    for os in linux-x86_64 linux-aarch64 linux-arm64 macos-x86_64 macos-aarch64 macos-arm64; do
+    for os in linux-x86_64 linux-aarch64 linux-arm64 linux-armv7-musl linux-i686-musl linux-riscv64-musl macos-x86_64 macos-aarch64 macos-arm64; do
       if [ "${HERMES_FAKE_SUMS:-}" = "other-names" ]; then
         printf '%s  reformed-agent-%s.tar.gz.old\n%s  x-reformed-agent-%s.tar.gz\n' "$sum" "$os" "$sum" "$os" >> "$out"
       else
@@ -151,6 +151,20 @@ esac
         )
         .expect("write fake tar");
 
+        // Reports HERMES_FAKE_UNAME_S and HERMES_FAKE_UNAME_M when set, and
+        // the host's values otherwise.
+        write_executable(
+            &tools_dir.join("uname"),
+            r#"#!/usr/bin/env sh
+case "$1" in
+  -s) [ -n "${HERMES_FAKE_UNAME_S:-}" ] && { printf '%s\n' "$HERMES_FAKE_UNAME_S"; exit 0; } ;;
+  -m) [ -n "${HERMES_FAKE_UNAME_M:-}" ] && { printf '%s\n' "$HERMES_FAKE_UNAME_M"; exit 0; } ;;
+esac
+PATH="${PATH#*:}" exec uname "$@"
+"#,
+        )
+        .expect("write fake uname");
+
         Self {
             _temp: temp,
             root,
@@ -178,6 +192,8 @@ esac
             .env_remove("HERMES_FAKE_LATEST_TAG")
             .env_remove("HERMES_REQUIRE_SIGNATURE")
             .env_remove("HERMES_RELEASE_BASE_URL")
+            .env_remove("HERMES_FAKE_UNAME_S")
+            .env_remove("HERMES_FAKE_UNAME_M")
             .env("HERMES_INSTALL_PROBE_TIMEOUT_SECONDS", "3")
             .env("PATH", fixture_path(&self.tools_dir))
             .stdin(Stdio::null())
@@ -456,6 +472,67 @@ fn archive_is_checked_against_sha256sums_before_extraction() {
     assert!(output.status.success(), "{text}");
     assert!(text.contains("against SHA256SUMS."), "{text}");
     assert!(fixture.tar_mark.exists(), "{text}");
+}
+
+#[test]
+fn each_machine_architecture_downloads_its_own_archive() {
+    for (os, machine, asset) in [
+        ("Linux", "x86_64", "reformed-agent-linux-x86_64.tar.gz"),
+        ("Linux", "amd64", "reformed-agent-linux-x86_64.tar.gz"),
+        ("Linux", "aarch64", "reformed-agent-linux-aarch64.tar.gz"),
+        ("Linux", "armv7l", "reformed-agent-linux-armv7-musl.tar.gz"),
+        ("Linux", "armv7", "reformed-agent-linux-armv7-musl.tar.gz"),
+        ("Linux", "i686", "reformed-agent-linux-i686-musl.tar.gz"),
+        ("Linux", "i386", "reformed-agent-linux-i686-musl.tar.gz"),
+        (
+            "Linux",
+            "riscv64",
+            "reformed-agent-linux-riscv64-musl.tar.gz",
+        ),
+        ("Darwin", "arm64", "reformed-agent-macos-aarch64.tar.gz"),
+        ("Darwin", "x86_64", "reformed-agent-macos-x86_64.tar.gz"),
+    ] {
+        let fixture = InstallerFixture::new("arch-map");
+        let output = fixture
+            .command()
+            .env("HERMES_FAKE_UNAME_S", os)
+            .env("HERMES_FAKE_UNAME_M", machine)
+            .output()
+            .expect("run installer");
+        let text = output_text(&output);
+        assert!(output.status.success(), "{os} {machine}: {text}");
+        let urls = fs::read_to_string(fixture.root.join("curl-urls.log")).expect("curl log");
+        let archive = urls
+            .lines()
+            .find(|url| url.ends_with(".tar.gz"))
+            .unwrap_or_else(|| panic!("{os} {machine}: no archive download in {urls}"));
+        assert!(
+            archive.ends_with(&format!("/{asset}")),
+            "{os} {machine}: {urls}"
+        );
+        assert!(
+            text.contains(&format!("Verified {asset} against SHA256SUMS.")),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn architectures_without_an_archive_are_refused() {
+    for (os, machine) in [("Darwin", "i386"), ("Linux", "mips64"), ("Linux", "armv6l")] {
+        let fixture = InstallerFixture::new("arch-unsupported");
+        let output = fixture
+            .command()
+            .env("HERMES_FAKE_UNAME_S", os)
+            .env("HERMES_FAKE_UNAME_M", machine)
+            .output()
+            .expect("run installer");
+        let text = output_text(&output);
+        assert!(!output.status.success(), "{os} {machine}: {text}");
+        assert!(text.contains("Unsupported arch"), "{os} {machine}: {text}");
+        assert!(!fixture.root.join("curl-urls.log").exists(), "{text}");
+        assert!(!fixture.tar_mark.exists(), "{text}");
+    }
 }
 
 #[cfg(unix)]
@@ -983,6 +1060,10 @@ fn powershell_installer_enforces_security_and_coexistence_contracts() {
     for required in [
         "yungSNAT/reformed-agent",
         "reformed-agent-windows-x86_64.zip",
+        "'ARM64' { @('reformed-agent-windows-aarch64.zip') }",
+        "'x86' { @('reformed-agent-windows-i686.zip') }",
+        "if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }",
+        "-AssetNames $assetNames",
         "SHA256SUMS",
         "[string]$Version",
         "[string]$InstallDir",
