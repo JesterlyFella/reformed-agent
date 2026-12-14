@@ -22,7 +22,8 @@ mod walk;
 use kill::contains_gateway_image_kill;
 use shell::{
     command_segments, command_token_index, contains_launchctl_submit_command, executable_name,
-    executed_command_index, expand_candidate_path, physical_lines, shlex_tokens, split_segments,
+    executed_command_index, expand_candidate_path, mask_inert_heredocs, physical_lines,
+    shlex_tokens, split_segments,
 };
 use walk::{
     is_device_path, on_cloud_path, read_script, Budget, Limits, ScriptRead, Walk, DEFAULT_LIMITS,
@@ -268,7 +269,7 @@ fn check_gateway_lifecycle(
         // scan still reads the whole text, under the same budget.
         let mut budget = Budget::new(limits);
         let unsafe_job = if budget.charge_text(&combined, false) {
-            lifecycle_scan_with_data_exemption(&combined)
+            lifecycle_scan_with_data_exemption(&mask_inert_heredocs(&combined))
         } else {
             budget.exhausted("text", 0)
         };

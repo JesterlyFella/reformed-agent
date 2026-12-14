@@ -11,7 +11,8 @@ use regex::Regex;
 
 use super::direct_scan;
 use super::shell::{
-    executable_name, referenced_scripts, shell_command_payloads, substitution_bodies,
+    executable_name, mask_inert_heredocs, referenced_scripts, shell_command_payloads,
+    substitution_bodies,
 };
 
 /// Per-file read cap, and the whole walk's byte budget.
@@ -442,6 +443,8 @@ impl Walk {
         if !self.budget.charge_text(command, rescan) {
             return executed && self.budget.exhausted("text", depth);
         }
+        let masked = mask_inert_heredocs(command);
+        let command = masked.as_str();
         if direct_scan(command) {
             return true;
         }

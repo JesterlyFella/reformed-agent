@@ -212,6 +212,35 @@ fn a_mention_never_stands_in_for_a_later_shell_execution() {
 }
 
 #[test]
+fn only_a_bare_cat_heredoc_body_is_inert() {
+    let dir = tempfile::tempdir().unwrap();
+    oversized(dir.path().join("big.sh"));
+    for command in [
+        "cat <<'EOF'\nreformed gateway restart\nEOF",
+        "cat<<-\"EOF\"\r\n\treformed gateway restart\r\n\tEOF\r\necho done",
+        "cat <<\\EOF\n./big.sh\nEOF",
+    ] {
+        assert_eq!(scan_in(command, dir.path()), (false, None), "{command:?}");
+    }
+    for command in [
+        "cat <<'EOF' | bash\nreformed gateway restart\nEOF",
+        "cat <<EOF\nreformed gateway restart\nEOF",
+        "cat <<'EOF'\nreformed gateway restart",
+        "cat <<'EOF'\nx\nEOF\nreformed gateway restart",
+    ] {
+        assert_eq!(scan_in(command, dir.path()), (true, None), "{command:?}");
+    }
+}
+
+#[test]
+fn a_reference_cycle_ends_without_a_verdict() {
+    let dir = tempfile::tempdir().unwrap();
+    script(dir.path().join("a.sh"), "bash ./b.sh\n", None);
+    script(dir.path().join("b.sh"), "bash ./a.sh\n", None);
+    assert_eq!(scan_in("bash ./a.sh", dir.path()), (false, None));
+}
+
+#[test]
 fn heredoc_bodies_are_scanned_as_commands() {
     // Heredoc bodies are not masked here, so a body line that runs an oversized file is checked as
     // a run at once, before any later `bash` of the written script.
