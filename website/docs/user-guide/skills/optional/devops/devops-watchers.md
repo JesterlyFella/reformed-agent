@@ -30,8 +30,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Watchers
-
 Poll external sources on an interval and react only to new items. Three ready-made scripts plus a shared watermark helper; wire them into a cron job (or run them ad-hoc from the terminal).
 
 ## When to Use

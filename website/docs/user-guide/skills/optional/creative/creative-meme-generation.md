@@ -31,8 +31,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Meme Generation
-
 Generate actual meme images from a topic. Picks a template, writes captions, and renders a real .png file with text overlay.
 
 ## When to Use

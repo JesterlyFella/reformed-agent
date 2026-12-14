@@ -31,8 +31,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Decision Questionnaire
-
 Turns something the user can't answer alone into a **questionnaire**: a
 Markdown document they hand to one person to fill in async, or fill out
 together in a meeting. The recipient holds knowledge the user lacks; the

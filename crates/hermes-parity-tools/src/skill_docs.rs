@@ -297,6 +297,18 @@ fn ticked(value: &Py) -> String {
         .join(", ")
 }
 
+/// The page prints `# {label}` itself, so a body that opens with the same H1
+/// would repeat it; drop that one line and keep everything else.
+fn drop_title_h1(body: &str, label: &str) -> String {
+    let (first, rest) = body.split_once('\n').unwrap_or((body, ""));
+    match first.strip_prefix("# ") {
+        Some(text) if text.trim().eq_ignore_ascii_case(label.trim()) => {
+            py::strip(rest).to_string()
+        }
+        _ => body.to_string(),
+    }
+}
+
 fn render_page(skill: &Skill, index: &BTreeMap<String, &Meta>, p: &Patterns) -> String {
     let meta = &skill.meta;
     let fm = &skill.fm;
@@ -387,7 +399,8 @@ fn render_page(skill: &Skill, index: &BTreeMap<String, &Meta>, p: &Patterns) -> 
         .unwrap_or_default();
     let fm_desc = sanitize_yaml_string(&desc_source);
     let label = sanitize_yaml_string(&display);
-    let body = rewrite_relative_links(py::strip(&skill.body), meta, &p.link, &p.scheme);
+    let body = drop_title_h1(py::strip(&skill.body), &display);
+    let body = rewrite_relative_links(&body, meta, &p.link, &p.scheme);
     let body = mdx_escape_body(&body, &p.tag);
     let description = mdx_escape_body(&description, &p.tag);
     format!(

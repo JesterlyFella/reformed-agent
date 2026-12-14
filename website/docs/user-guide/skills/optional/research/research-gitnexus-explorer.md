@@ -31,8 +31,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# GitNexus Explorer
-
 Index any codebase into a knowledge graph and serve an interactive web UI for exploring
 symbols, call chains, clusters, and execution flows. Tunneled via Cloudflare for remote access.
 

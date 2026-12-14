@@ -31,8 +31,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Darwinian Evolver
-
 Run Imbue's [darwinian_evolver](https://github.com/imbue-ai/darwinian_evolver) — an
 LLM-driven evolutionary search loop — to optimize a **prompt, regex, SQL query,
 or small code snippet** against a fitness function.

@@ -86,3 +86,11 @@ fn relative_links_and_catalog_rows_match_source_layout() {
         "H\n\n## dev\n\n| S | D | P |\n|---|---|---|\n| [`lint`](/user-guide/skills/bundled/dev/dev-lint) | a \\| b c | `dev/lint` |\n"
     );
 }
+
+#[test]
+fn body_h1_is_dropped_only_when_it_repeats_the_page_title() {
+    assert_eq!(drop_title_h1("#  notion \n\nText\n# Notion", "Notion"), "Text\n# Notion");
+    assert_eq!(drop_title_h1("# Other\n\nText", "Notion"), "# Other\n\nText");
+    assert_eq!(drop_title_h1("Text\n# Notion", "Notion"), "Text\n# Notion");
+    assert_eq!(drop_title_h1("# Notion", "Notion"), "");
+}

@@ -30,8 +30,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# songsee
-
 Generate spectrograms and multi-panel audio feature visualizations from audio files.
 
 ## Prerequisites

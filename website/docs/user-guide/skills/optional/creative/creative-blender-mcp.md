@@ -28,8 +28,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Blender MCP
-
 Control a running Blender instance from Hermes via socket on TCP port 9876.
 
 ## Setup (one-time)

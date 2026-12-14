@@ -32,8 +32,6 @@ The following is the complete skill definition that Reformed Agent loads when th
 
 The commands, `~/.hermes` paths and Python below are the skill's own instructions, written for upstream Hermes Agent.
 
-# Apple Notes
-
 Use `{braces}` inline and &#123;outside&#125; braces, a &lt;custom> tag, <br/> and <B>bold</B>.
 An HTML comment <!-- ascii-guard-ignore --> stays. A lone &lt; sign and &lt;!-- unclosed.
 Double ``code with ` tick`` and an unclosed `tick.
