@@ -1,38 +1,28 @@
+import {execSync} from 'node:child_process';
 import {themes as prismThemes} from 'prism-react-renderer';
 import type {Options as DocsOptions} from '@docusaurus/plugin-content-docs';
 import type {UserThemeConfig} from '@docusaurus/theme-common';
 import type {Options as ThemeOptions} from '@docusaurus/theme-classic';
 import type {Config, ThemeConfig} from '@docusaurus/types';
+import {excludedDocs} from './excludedDocs';
 
 const isProd = process.env.NODE_ENV === 'production';
 
-// Doc ids of pages for upstream features this port lacks. They are left out of
-// the build and the sidebar until the port gains the feature.
-const portLacks = [
-  'developer-guide/browser-supervisor',
-  'developer-guide/context-engine-plugin',
-  'developer-guide/environments',
-  'developer-guide/image-gen-provider-plugin',
-  'developer-guide/memory-provider-plugin',
-  'developer-guide/model-provider-plugin',
-  'developer-guide/plugin-llm-access',
-  'guides/build-a-hermes-plugin',
-  'guides/python-library',
-  'user-guide/features/batch-processing',
-  'user-guide/features/rl-training',
-  'user-guide/messaging/google_chat',
-  'user-guide/messaging/line',
-  'user-guide/messaging/msgraph-webhook',
-  'user-guide/messaging/teams',
-  'user-guide/messaging/yuanbao',
-  'user-guide/profile-distributions',
-  'user-stories',
-];
+// The commit the site is built from; the install page links it, as the
+// installers under /install/ are copied from that checkout.
+function builtCommit(): string {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
+  try {
+    return execSync('git rev-parse HEAD', {encoding: 'utf8'}).trim();
+  } catch {
+    return '';
+  }
+}
+
 
 const config: Config = {
   title: 'Reformed Agent',
   tagline: 'A Rust port of Hermes Agent that runs without Python or Node.js',
-  favicon: 'img/favicon.ico',
 
   url: 'https://yungsnat.github.io',
   baseUrl: '/reformed-agent/',
@@ -41,6 +31,9 @@ const config: Config = {
   projectName: 'reformed-agent',
 
   onBrokenLinks: 'throw',
+  onBrokenAnchors: 'throw',
+
+  customFields: {commit: builtCommit()},
 
   markdown: {
     mermaid: true,
@@ -72,8 +65,8 @@ const config: Config = {
           '**/_*/**',
           '**/*.test.{js,jsx,ts,tsx}',
           '**/__tests__/**',
-          // Pages for upstream features this port lacks; see the docs-site inventory.
-          ...portLacks.map((id) => `${id}.{md,mdx}`),
+          // Pages left out of the build; see excludedDocs.ts.
+          ...excludedDocs.map((id) => `${id}.{md,mdx}`),
         ],
       } satisfies DocsOptions,
     ],
@@ -156,8 +149,7 @@ const config: Config = {
           title: 'Docs',
           items: [
             { label: 'Getting Started', to: '/getting-started/quickstart' },
-            { label: 'User Guide', to: '/user-guide/cli' },
-            { label: 'Developer Guide', to: '/developer-guide/architecture' },
+            { label: 'Installation', to: '/getting-started/installation' },
             { label: 'Reference', to: '/reference/cli-commands' },
           ],
         },
@@ -166,7 +158,7 @@ const config: Config = {
           items: [
             { label: 'Issues', href: 'https://github.com/yungSNAT/reformed-agent/issues' },
             { label: 'Releases', href: 'https://github.com/yungSNAT/reformed-agent/releases' },
-            { label: 'Skills Hub', href: 'https://agentskills.io' },
+            { label: 'Skills Hub', to: '/skills' },
           ],
         },
         {

@@ -19,7 +19,7 @@ Reformed Agent is an autonomous agent runtime, ported to Rust from [Hermes Agent
 </div>
 
 :::note
-Much of this site was written for Hermes Agent and is still being revised for Reformed Agent. Where a page disagrees with the [README](https://github.com/yungSNAT/reformed-agent#readme), the README describes this port. Pages for upstream features the port lacks are left out.
+Much of the inherited Hermes Agent documentation is still being revised for Reformed Agent. Pages not yet checked against this port, and pages for upstream features it lacks, are left out until they are. Where a page disagrees with the [README](https://github.com/yungSNAT/reformed-agent#readme), the README describes this port.
 :::
 
 ## Install
@@ -59,23 +59,7 @@ The [installation guide](/getting-started/installation) covers Homebrew, the `.d
 | | |
 |---|---|
 | 🚀 **[Installation](/getting-started/installation)** | Installers, packages, source builds and signature checks |
-| 📖 **[Quickstart](/getting-started/quickstart)** | Your first conversation and features to try |
-| 🗺️ **[Learning Path](/getting-started/learning-path)** | Find the right pages for your experience level |
-| ⚙️ **[Configuration](/user-guide/configuration)** | Config file, providers, models and options |
-| 💬 **[Messaging Gateway](/user-guide/messaging)** | Telegram, Discord, Slack, WhatsApp and more |
-| 🔧 **[Tools & Toolsets](/user-guide/features/tools)** | Built-in tools and how to configure them |
-| 🧠 **[Memory](/user-guide/features/memory)** | Persistent memory across sessions |
-| 📚 **[Skills](/user-guide/features/skills)** | Procedural memory the agent creates and reuses |
-| 🔌 **[MCP Integration](/user-guide/features/mcp)** | Connect MCP servers and filter their tools |
-| 🔒 **[Security](/user-guide/security)** | Command approval, authorisation and container isolation |
-| 🏗️ **[Architecture](/developer-guide/architecture)** | How it works under the hood |
-| ❓ **[FAQ & Troubleshooting](/reference/faq)** | Common questions and solutions |
-
-## For LLMs and coding agents
-
-Machine-readable entry points to this documentation:
-
-- **[`llms.txt`](pathname:///llms.txt)**: an index of the doc pages with short descriptions.
-- **[`llms-full.txt`](pathname:///llms-full.txt)**: every doc page in one Markdown file.
-
-Both are generated on every build.
+| 📖 **[Quickstart](/getting-started/quickstart)** | Your first conversation and what to run when something breaks |
+| ✅ **[Installer scripts](/getting-started/install-scripts)** | Download the installers and check their checksums |
+| 🔄 **[Updating & Uninstalling](/getting-started/updating)** | Update in place or remove a profile |
+| ⌨️ **[CLI Commands](/reference/cli-commands)** | Every `reformed` command and global option |

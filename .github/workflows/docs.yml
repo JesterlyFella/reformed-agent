@@ -2,8 +2,9 @@ name: Docs
 
 # Builds the documentation site in website/. A pull request only builds it; a
 # push to main or a manual run also deploys it to GitHub Pages. The prebuild
-# step runs hermes-parity-tools to generate the Skills Hub data and llms.txt
-# from skills/ and optional-skills/. No npm or cargo cache is restored, so
+# step runs hermes-parity-tools to generate the Skills Hub data from skills/
+# and optional-skills/, and copies scripts/install.sh and install.ps1 into the
+# site with their SHA-256 files. No npm or cargo cache is restored, so
 # nothing another workflow cached can reach the published site.
 on:
   push:
@@ -14,6 +15,8 @@ on:
       - crates/hermes-parity-tools/**
       - skills/**
       - optional-skills/**
+      - scripts/install.sh
+      - scripts/install.ps1
   pull_request:
     paths:
       - .github/workflows/docs.yml
@@ -21,6 +24,8 @@ on:
       - crates/hermes-parity-tools/**
       - skills/**
       - optional-skills/**
+      - scripts/install.sh
+      - scripts/install.ps1
   workflow_dispatch:
 
 permissions:

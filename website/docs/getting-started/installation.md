@@ -127,8 +127,8 @@ reformed
 To reconfigure individual settings later, use the dedicated commands:
 
 ```bash
-reformed model          # Choose your LLM provider and model
-reformed tools          # Configure which tools are enabled
+reformed model <provider>:<model>   # Set the default model
+reformed tools          # List, enable or disable tools
 reformed gateway setup  # Set up messaging platforms
 reformed config set     # Set individual config values
 reformed setup          # Or run the full setup wizard to configure everything at once
@@ -157,10 +157,6 @@ Reformed Agent is Rust-first. Do not install the app from PyPI; use the
 installer from a checkout or the Cargo source install.
 :::
 
-:::tip Nix users
-If you use Nix (on NixOS, macOS, or Linux), there's a dedicated setup path with a Nix flake, declarative NixOS module, and optional container mode. See the **[Nix & NixOS Setup](./nix-setup.md)** guide.
-:::
-
 ---
 
 ## Manual / Developer Installation
@@ -172,7 +168,7 @@ running from a specific branch, or auditing the full build — use Cargo:
 cargo install --git https://github.com/yungSNAT/reformed-agent hermes-cli --locked --bin reformed
 ```
 
-For contributor workflows, see the [Development Setup](../developer-guide/contributing.md#development-setup) section in the Contributing guide.
+For contributor workflows, see [CONTRIBUTING.md](https://github.com/yungSNAT/reformed-agent/blob/main/CONTRIBUTING.md) in the repository.
 
 ---
 
@@ -181,7 +177,7 @@ For contributor workflows, see the [Development Setup](../developer-guide/contri
 | Problem | Solution |
 |---------|----------|
 | `reformed: command not found` | Reload your shell (`source ~/.bashrc`) or check PATH |
-| `API key not set` | Run `reformed model` to configure your provider, or `reformed config set OPENROUTER_API_KEY your_key` |
+| `API key not set` | Run `reformed setup`, or `reformed config set OPENROUTER_API_KEY your_key` |
 | Windows MSVC build panics in `aws-lc-sys` | Install NASM, or set `AWS_LC_SYS_PREBUILT_NASM=1` and build again (see [Prerequisites](#prerequisites)) |
 | Missing config after update | Run `reformed config check` then `reformed config migrate` |
 

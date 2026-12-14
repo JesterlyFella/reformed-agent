@@ -1,7 +1,20 @@
 import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
+import {excludedDocs} from './excludedDocs';
+
+type Item = string | {type: string; items?: Item[]; [key: string]: unknown};
+
+// Drops excluded doc ids, then categories left empty.
+function withoutExcluded(items: Item[]): Item[] {
+  return items.flatMap((item) => {
+    if (typeof item === 'string') return excludedDocs.includes(item) ? [] : [item];
+    if (!item.items) return [item];
+    const kept = withoutExcluded(item.items);
+    return kept.length ? [{...item, items: kept}] : [];
+  });
+}
 
 const sidebars: SidebarsConfig = {
-  docs: [
+  docs: withoutExcluded([
     {
       type: 'category',
       label: 'Getting Started',
@@ -9,6 +22,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'getting-started/quickstart',
         'getting-started/installation',
+        'getting-started/install-scripts',
         'getting-started/termux',
         'getting-started/nix-setup',
         'getting-started/updating',
@@ -241,7 +255,7 @@ const sidebars: SidebarsConfig = {
         'reference/faq',
       ],
     },
-  ],
+  ]),
 };
 
 export default sidebars;

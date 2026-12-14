@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-// Runs the extract-skills and generate-llms-txt subcommands of the
+// Runs the extract-skills subcommand of the
 // workspace's hermes-parity-tools crate before docusaurus build/start so that:
 //   - website/src/data/skills.json (imported by src/pages/skills/index.tsx)
-//   - website/static/llms.txt (agent-friendly short docs index)
-//   - website/static/llms-full.txt (full docs concat for LLM context)
 // all exist without contributors remembering to run the generators manually.
 //
 // If cargo isn't available on the local machine, we fall back to writing an
 // empty skills.json so `npm run build` still succeeds — the Skills Hub page
-// just shows an empty state, and llms.txt generation is skipped.
+// just shows an empty state.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,8 +65,16 @@ if (extract === "missing") {
   writeEmptyFallback(`extract-skills ${extract}`);
 }
 
-// 2) llms.txt + llms-full.txt — agent-friendly docs entrypoints. Non-fatal.
-const llms = extract === "missing" ? "missing" : runTool("generate-llms-txt");
-if (llms !== "ok") {
-  console.warn(`[prebuild] generate-llms-txt skipped (${llms === "missing" ? "cargo not found" : llms})`);
+// 2) llms.txt and llms-full.txt are not generated: generate-llms-txt includes
+//    the pages excluded from the build (see excludedDocs.ts).
+
+// 3) The installers at the checked-out commit, each with a SHA-256 file, served
+//    under /install/ (see docs/getting-started/install-scripts.mdx).
+const installDir = join(websiteDir, "static", "install");
+mkdirSync(installDir, { recursive: true });
+for (const name of ["install.sh", "install.ps1"]) {
+  const body = readFileSync(join(repoRoot, "scripts", name));
+  writeFileSync(join(installDir, name), body);
+  const digest = createHash("sha256").update(body).digest("hex");
+  writeFileSync(join(installDir, `${name}.sha256`), `${digest}  ${name}\n`);
 }
