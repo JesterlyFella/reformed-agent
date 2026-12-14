@@ -841,6 +841,7 @@ impl CronScheduler {
         updated.normalize_paths().map_err(CronError::InvalidJob)?;
         // Validate the updated job
         updated.validate().map_err(CronError::InvalidJob)?;
+        crate::lifecycle_guard::check_job(&updated)?;
 
         let mut guard = self.current_jobs().await?;
         let existing = guard

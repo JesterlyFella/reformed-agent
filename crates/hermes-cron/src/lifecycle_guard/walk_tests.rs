@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use super::scan_gateway_lifecycle;
 use super::walk::{
-    interpreter_is_shell, read_script, soft_target_is_shell, Budget, Limits, ScriptRead,
-    DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD, REASON_SIZE,
+    interpreter_is_shell, read_script, read_within, soft_target_is_shell, Budget, Limits,
+    ScriptRead, DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD, REASON_SIZE,
+    REASON_SPECIAL, REASON_SQLITE,
 };
 
 const PYTHON: &str = "#!/usr/bin/env python3";
@@ -468,4 +469,69 @@ fn the_default_budget_admits_a_wide_benign_wrapper_graph() {
     hub.push_str(&format!("bash '{}'\n", posix(&evil)));
     fs::write(&hub_path, &hub).unwrap();
     assert_eq!(scan(&format!("bash '{}'", posix(&hub_path))), (true, None));
+}
+
+#[test]
+fn sqlite_files_and_device_paths_are_refused_without_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = script(dir.path().join("cron_jobs.db"), "echo hi\n", None);
+    let wal = script(dir.path().join("State.SQLITE3-wal"), "echo hi\n", None);
+    let mut run = vec![
+        format!("bash {}", posix(&db)),
+        format!("bash {}", posix(&wal)),
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&db, dir.path().join("run.sh")).unwrap();
+        run.push(format!("bash {}", posix(&dir.path().join("run.sh"))));
+    }
+    for command in run {
+        let (blocked, refusal) = scan(&command);
+        assert!(
+            blocked
+                && refusal
+                    .as_deref()
+                    .is_some_and(|r| r.contains(REASON_SQLITE)),
+            "{command}: {refusal:?}"
+        );
+    }
+    // A database a script only names is not run, so it is skipped rather than refused.
+    let names = script(
+        dir.path().join("names.py"),
+        &format!("open('{}')\n", posix(&db)),
+        Some(PYTHON),
+    );
+    assert_eq!(scan(&posix(&names)), (false, None));
+    for pipe in ["//./pipe/reformed-test", r"\\.\pipe\x", r"\\?\pipe\x"] {
+        assert!(
+            matches!(read_script(Path::new(pipe), 1024), ScriptRead::Unsafe(r) if r.contains(REASON_SPECIAL)),
+            "{pipe}"
+        );
+    }
+    let (blocked, refusal) = scan("bash //./pipe/reformed-test");
+    assert!(blocked && refusal.is_some_and(|r| r.contains(REASON_SPECIAL)));
+    // A verbatim drive path is an ordinary file path.
+    assert!(matches!(
+        read_script(Path::new(r"\\?\C:\missing\x.sh"), 1024),
+        ScriptRead::Nothing
+    ));
+}
+
+#[test]
+fn a_read_that_does_not_finish_in_time_fails_closed() {
+    let (hold, gate) = std::sync::mpsc::channel::<()>();
+    let slow = read_within(
+        Path::new("slow.sh"),
+        std::time::Duration::from_millis(20),
+        move || {
+            let _ = gate.recv();
+            ScriptRead::Nothing
+        },
+    );
+    assert!(matches!(
+        slow,
+        ScriptRead::Unsafe(reason)
+            if reason == "`slow.sh` could not be read within the 5 s scan time limit"
+    ));
+    drop(hold);
 }

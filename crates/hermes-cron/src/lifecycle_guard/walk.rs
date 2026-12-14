@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{mpsc, LazyLock};
+use std::time::Duration;
 
 use regex::Regex;
 
@@ -34,6 +35,15 @@ pub(super) const DEFAULT_LIMITS: Limits = Limits {
 pub(super) const REASON_SIZE: &str = "is larger than the scan can read (1 MiB per script, less when the command's scan budget is nearly spent)";
 pub(super) const REASON_SPECIAL: &str = "is not a regular file (a device, FIFO or socket)";
 pub(super) const REASON_CLOUD: &str = "lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage) that the guard refuses to open";
+pub(super) const REASON_SQLITE: &str = "is a SQLite database open in this gateway process";
+
+/// How long one referenced-script read may take; a read that does not finish fails closed.
+pub(super) const READ_TIME_LIMIT: Duration = Duration::from_secs(5);
+
+/// Database suffixes and the sidecars SQLite keeps beside them. Opening and closing one of these
+/// in-process would drop this process's POSIX locks on a live database, so it is refused unread.
+const SQLITE_SUFFIXES: [&str; 4] = ["db", "db3", "sqlite", "sqlite3"];
+const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// Directory names directly under `Library` that mark a FileProvider-backed subtree.
 const CLOUD_PLACEHOLDER_MARKERS: [&str; 2] = ["Mobile Documents", "CloudStorage"];
@@ -184,6 +194,10 @@ pub(super) fn on_cloud_path(path: &Path) -> bool {
 }
 
 pub(super) fn resolve_lenient(path: &Path) -> PathBuf {
+    // Resolving opens the path on Windows, which connects to a named pipe.
+    if is_device_path(path) {
+        return path.to_path_buf();
+    }
     let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     // `canonicalize` gives `\\?\C:\x` on Windows, where `.` and `/` in a joined relative path
     // are not resolved; `C:\x` names the same directory.
@@ -202,16 +216,74 @@ fn has_binary_magic(data: &[u8]) -> bool {
     !data.starts_with(b"#!") && BINARY_MAGICS.iter().any(|magic| data.starts_with(magic))
 }
 
-/// Read `path` for scanning, at most `limit` bytes. Missing or unreadable paths, directories and
-/// compiled binaries are nothing to scan; special files and oversized files are refused with a
-/// reason. NUL bytes are dropped (a shell runs a text script past them). Callers refuse cloud
-/// paths before reading.
+/// A Windows device-namespace path (`\\.\pipe\x`, `//./pipe/x`, `\\?\` without a drive): a
+/// pipe or device the file APIs report as a file, whose open can wait or connect to a server.
+fn is_device_path(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', "\\");
+    text.starts_with(r"\\.\")
+        || text
+            .strip_prefix(r"\\?\")
+            .is_some_and(|rest| rest.as_bytes().get(1) != Some(&b':'))
+}
+
+/// A SQLite database or sidecar, by name: telling by content would mean opening it.
+fn is_sqlite_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let main = SQLITE_SIDECARS
+        .iter()
+        .find_map(|sidecar| name.strip_suffix(sidecar))
+        .unwrap_or(&name);
+    Path::new(main)
+        .extension()
+        .is_some_and(|ext| SQLITE_SUFFIXES.iter().any(|suffix| ext == *suffix))
+}
+
+/// Read `path` for scanning, at most `limit` bytes, within [`READ_TIME_LIMIT`]. Device paths and
+/// SQLite files (by name, here or after resolving links) are refused without being opened.
+/// Missing or unreadable paths, directories and compiled binaries are nothing to scan; special
+/// files, oversized files and reads that do not finish in time are refused with a reason. NUL
+/// bytes are dropped (a shell runs a text script past them). Callers refuse cloud paths first.
 pub(super) fn read_script(path: &Path, limit: usize) -> ScriptRead {
-    let unsafe_read = |reason: &str| ScriptRead::Unsafe(format!("`{}` {reason}", path.display()));
+    if is_device_path(path) {
+        return unsafe_read(path, REASON_SPECIAL);
+    }
+    if is_sqlite_path(path) || is_sqlite_path(&resolve_lenient(path)) {
+        return unsafe_read(path, REASON_SQLITE);
+    }
+    let owned = path.to_path_buf();
+    read_within(path, READ_TIME_LIMIT, move || read_file(&owned, limit))
+}
+
+fn unsafe_read(path: &Path, reason: &str) -> ScriptRead {
+    ScriptRead::Unsafe(format!("`{}` {reason}", path.display()))
+}
+
+/// Run `read` on its own thread and wait at most `time_limit`. A stalled read is left behind
+/// (a thread cannot be cancelled) and the walk fails closed.
+pub(super) fn read_within(
+    path: &Path,
+    time_limit: Duration,
+    read: impl FnOnce() -> ScriptRead + Send + 'static,
+) -> ScriptRead {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || sender.send(read()));
+    receiver.recv_timeout(time_limit).unwrap_or_else(|_| {
+        let limit = READ_TIME_LIMIT.as_secs();
+        unsafe_read(
+            path,
+            &format!("could not be read within the {limit} s scan time limit"),
+        )
+    })
+}
+
+fn read_file(path: &Path, limit: usize) -> ScriptRead {
     match std::fs::metadata(path) {
         Ok(meta) if meta.is_dir() => return ScriptRead::Nothing,
         // Checked before opening: opening a FIFO would wait for a writer.
-        Ok(meta) if !meta.is_file() => return unsafe_read(REASON_SPECIAL),
+        Ok(meta) if !meta.is_file() => return unsafe_read(path, REASON_SPECIAL),
         _ => {}
     }
     let mut data = Vec::new();
@@ -221,7 +293,7 @@ pub(super) fn read_script(path: &Path, limit: usize) -> ScriptRead {
         return ScriptRead::Nothing;
     }
     if data.len() > limit {
-        return unsafe_read(REASON_SIZE);
+        return unsafe_read(path, REASON_SIZE);
     }
     data.retain(|&byte| byte != 0);
     ScriptRead::Text(String::from_utf8_lossy(&data).into_owned())

@@ -15,9 +15,11 @@ use regex::Regex;
 use crate::job::CronJob;
 use crate::scheduler::CronError;
 
+mod kill;
 mod shell;
 mod walk;
 
+use kill::contains_gateway_image_kill;
 use shell::{
     command_segments, command_token_index, contains_launchctl_submit_command, executable_name,
     expand_candidate_path, physical_lines, shlex_tokens, split_segments,
@@ -28,12 +30,17 @@ use walk::{on_cloud_path, read_script, Budget, Limits, ScriptRead, Walk, DEFAULT
 /// and this fork's launchd labels.
 const GATEWAY_LABEL: &str = r"\b(?:hermes[.\-]?gateway|reformed[.\-]?gateway|reformed_agent\.gateway|hermes_agent_ultra\.gateway)";
 
+/// Option tokens, each with an optional non-option value (`--profile w`).
+const CLI_OPTIONS: &str = r"(?:\s+-\S+(?:\s+[^\s-]\S*)?)*";
+
 /// Command shapes that stop or restart the gateway. `start` is left out of the CLI branch: starting
 /// from inside a gateway is harmless. The CLI name must sit in command position, not inside a path
 /// or word (`/docs/hermes gateway restart-notes.md`); Windows launcher suffixes are the same command.
+/// The CLI parser takes options anywhere, so option tokens (`-v`, `--all`, `--profile w`,
+/// `--profile=w`) may sit on either side of `gateway`.
 static LIFECYCLE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)(?:(?:^|[^/\w.\-])(?:hermes|reformed)(?:\.(?:exe|cmd|bat|com|ps1))?\s+gateway\s+(?:restart|stop|uninstall)\b)|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*{GATEWAY_LABEL})|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*{GATEWAY_LABEL})|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\b(?:hermes|reformed)\b[^\n]*\bgateway)|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\b(?:hermes|reformed))"
+        r"(?i)(?:(?:^|[^/\w.\-])(?:hermes-agent-ultra|hermes|reformed)(?:\.(?:exe|cmd|bat|com|ps1))?{CLI_OPTIONS}\s+gateway{CLI_OPTIONS}\s+(?:restart|stop|uninstall)\b)|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*{GATEWAY_LABEL})|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*{GATEWAY_LABEL})|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\b(?:hermes|reformed)\b[^\n]*\bgateway)|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\b(?:hermes|reformed))"
     ))
     .expect("valid regex")
 });
@@ -78,12 +85,13 @@ static PIPE_TO_INTERPRETER: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid regex")
 });
 
-const BLOCKED_MESSAGE: &str = "Blocked: cron job contains a gateway lifecycle command or persistent launchctl submit operation. This is blocked to prevent agent-driven SIGTERM-respawn loops under launchd/systemd supervision. Run `hermes gateway restart` from a shell outside the running gateway instead.";
+const BLOCKED_MESSAGE: &str = "Blocked: cron job contains a gateway lifecycle command or persistent launchctl submit operation. This is blocked to prevent agent-driven SIGTERM-respawn loops under launchd/systemd supervision. Run `reformed gateway restart` from a shell outside the running gateway instead.";
 const CLOUD_SCRIPT_MESSAGE: &str = "Blocked: the cron script lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage). Opening an evicted FileProvider placeholder can hang the guard's preflight scan indefinitely, so it is refused without being read. Move the script to a local, non-cloud path (e.g. ~/.reformed-agent/scripts/) and recreate the job.";
 
 /// Whether `text` holds a gateway lifecycle command: the raw-text pattern, the same pattern on each
 /// shell-tokenized segment (quotes and escapes resolved, so `kick"start"` is `kickstart`), with
-/// argv-list punctuation stripped, and the order-independent `launchctl` pass.
+/// argv-list punctuation stripped, the order-independent `launchctl` pass and killers aimed at the
+/// gateway's own image.
 fn contains_gateway_lifecycle_command(text: &str) -> bool {
     let normalized = SHELL_LINE_CONTINUATION.replace_all(text, " ");
     if LIFECYCLE_PATTERN.is_match(&normalized) {
@@ -97,6 +105,7 @@ fn contains_gateway_lifecycle_command(text: &str) -> bool {
     tokenized
         || (LAUNCHCTL_LIFECYCLE_VERBS.is_match(&normalized)
             && GATEWAY_LABEL_PATTERN.is_match(&normalized))
+        || contains_gateway_image_kill(&normalized)
 }
 
 /// Replace a data sink's arguments with a placeholder, so a match that survives is a real command.

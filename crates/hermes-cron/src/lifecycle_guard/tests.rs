@@ -85,6 +85,89 @@ fn prose_starts_and_data_arguments_are_allowed() {
 }
 
 #[test]
+fn cli_options_on_either_side_of_gateway_keep_the_command() {
+    for command in [
+        "reformed gateway --all stop",
+        "reformed -v gateway restart",
+        "reformed --profile w gateway stop",
+        "reformed --profile=w gateway --force restart",
+        "hermes -p w -v gateway -- uninstall",
+        "hermes-agent-ultra gateway stop",
+        "echo x; hermes-agent-ultra.exe --profile w gateway restart",
+    ] {
+        assert_eq!(scan(command), (true, None), "{command}");
+    }
+    for command in [
+        "reformed --profile w gateway start",
+        "reformed gateway --all status",
+        "reformed -v gateway",
+        "cat /opt/hermes-agent-ultra gateway stop.md",
+    ] {
+        assert_eq!(scan(command), (false, None), "{command}");
+    }
+}
+
+#[test]
+fn killers_aimed_at_the_gateway_image_are_blocked() {
+    for command in [
+        "pkill reformed",
+        "killall -9 reformed",
+        "taskkill /F /IM reformed.exe",
+        "Stop-Process -Name reformed",
+        "Stop-Process -Name:notepad,HERMES",
+        "pkill -x hermes-agent-ultra",
+        "pkill -u me ref",
+        "pkill -- reformed",
+        "sudo /usr/bin/pkill reformed",
+        "killall -r 'reform.*'",
+        "pkill -f 'reformed .*'",
+        "pkill -f '^reformed$'",
+        "pkill -f 'reformed --gateway-mode'",
+        "pgrep -f 'node reformed gateway' | xargs kill",
+        "kill $(pidof reformed)",
+        "Get-Process reformed | Stop-Process",
+        "taskkill /FI \"IMAGENAME eq hermes.exe\"",
+        "taskkill /IM herm*",
+        "subprocess.run([\"pkill\", \"reformed\"])",
+    ] {
+        assert_eq!(scan(command), (true, None), "{command}");
+    }
+    for command in [
+        "pkill chrome",
+        "pkill -u reformed chrome",
+        "pkill r",
+        "pkill -x reform",
+        "pkill -f 'reformed cron-helper'",
+        "pkill -f 'node .*server'",
+        "killall reformed-helper",
+        "killall -r 'chrome.*'",
+        "taskkill /F /IM chrome.exe",
+        "taskkill /FI \"STATUS eq hung\"",
+        "Stop-Process -Id 1234",
+        "Stop-Process -Name",
+        "pgrep reformed",
+        "pidof reformed",
+    ] {
+        assert_eq!(scan(command), (false, None), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn update_job_refuses_a_lifecycle_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let scheduler = crate::cron_scheduler_for_data_dir(dir.path().to_path_buf());
+    let mut job = CronJob::new("0 * * * *", "Report");
+    job.script = Some("echo hi".into());
+    let id = scheduler.create_job(job).await.unwrap();
+    let mut edited = scheduler.get_job(&id).await.unwrap();
+    edited.script = Some("reformed gateway restart".into());
+    match scheduler.update_job(&id, edited).await {
+        Err(CronError::InvalidJob(message)) => assert_eq!(message, BLOCKED_MESSAGE),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
 fn tokenizer_reads_quotes_escapes_comments_and_operators_as_posix_shlex() {
     let tokens = shlex_tokens;
     assert_eq!(
@@ -193,6 +276,26 @@ fn candidate_paths_expand_home_and_anchor_relative_names() {
     assert_eq!(expand_candidate_path("a\0b"), None);
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(resolved_or_nothing("rel", None), Some(cwd.join("rel")));
+    #[cfg(not(windows))]
+    assert_eq!(expand_candidate_path("/c/x"), Some(PathBuf::from("/c/x")));
+}
+
+#[cfg(windows)]
+#[test]
+fn msys_drive_paths_name_the_windows_drive() {
+    assert_eq!(
+        expand_candidate_path("/c/Users/me/x.sh"),
+        Some(PathBuf::from("C:/Users/me/x.sh"))
+    );
+    assert_eq!(expand_candidate_path("/d"), Some(PathBuf::from("D:/")));
+    assert_eq!(expand_candidate_path("/cd/x"), Some(PathBuf::from("/cd/x")));
+    assert_eq!(expand_candidate_path("/"), Some(PathBuf::from("/")));
+    let dir = tempfile::tempdir().unwrap();
+    let restart = dir.path().join("restart.sh");
+    fs::write(&restart, "reformed gateway restart\n").unwrap();
+    let text = posix(&restart);
+    let msys = format!("/{}{}", text[..1].to_ascii_lowercase(), &text[2..]);
+    assert_eq!(scan(&format!("bash {msys}")), (true, None), "{msys}");
 }
 
 #[test]
@@ -316,8 +419,11 @@ fn unscannable_job_scripts_are_refused_with_the_reason() {
     let cloud = home.path().join("Library").join("CloudStorage");
     fs::create_dir_all(&cloud).unwrap();
     fs::write(cloud.join("job.sh"), "echo hi\n").unwrap();
+    fs::write(scripts.join("cron_jobs.db"), "SQLite format 3\0").unwrap();
     let home = home.path();
 
+    let db = check("", Some("cron_jobs.db"), None, home).unwrap_err();
+    assert!(db.contains(super::walk::REASON_SQLITE), "{db}");
     let refused = check("", Some("big.sh"), None, home).unwrap_err();
     assert!(
         refused.starts_with("Blocked: the lifecycle guard could not scan this cron job"),

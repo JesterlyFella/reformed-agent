@@ -419,10 +419,25 @@ pub(super) fn resolved_or_nothing(candidate: &str, cwd: Option<&Path>) -> Option
 }
 
 /// Sanitize a tokenized path candidate once, before any filesystem call: empty or NUL-bearing
-/// tokens are not paths; `~` expands to the user's home.
+/// tokens are not paths; `~` expands to the user's home. On Windows, the runner's Git Bash `sh`
+/// reads `/c/Users/x` as `C:/Users/x`, so the guard does too.
 pub(super) fn expand_candidate_path(candidate: &str) -> Option<PathBuf> {
     if candidate.is_empty() || candidate.contains('\0') {
         return None;
+    }
+    #[cfg(windows)]
+    if let Some((drive, rest)) = candidate
+        .strip_prefix('/')
+        .and_then(|path| path.split_at_checked(1))
+        .filter(|(drive, rest)| {
+            drive.as_bytes()[0].is_ascii_alphabetic() && (rest.is_empty() || rest.starts_with('/'))
+        })
+    {
+        return Some(PathBuf::from(format!(
+            "{}:/{}",
+            drive.to_ascii_uppercase(),
+            rest.trim_start_matches('/')
+        )));
     }
     Some(match candidate.strip_prefix('~') {
         Some("") => hermes_config::user_home_dir(),
