@@ -212,21 +212,23 @@ pub(super) fn soft_target_is_shell(path: &Path, text: &str) -> bool {
     !NON_SHELL_SUFFIXES.contains(&suffix.as_str()) && is_executable(path)
 }
 
-#[cfg(unix)]
+/// The exec bit on Unix. Windows has none: a run needs an executable or script extension. One
+/// function for both, so its tests on either platform cover it.
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
-}
-
-/// Windows has no exec bit: a run needs an executable or script extension.
-#[cfg(not(unix))]
-fn is_executable(path: &Path) -> bool {
-    let suffix = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().to_ascii_lowercase());
-    suffix.is_some_and(|ext| {
-        ["exe", "com", "bat", "cmd", "ps1", "sh", "bash"].contains(&ext.as_str())
-    })
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let suffix = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_ascii_lowercase());
+        suffix.is_some_and(|ext| {
+            ["exe", "com", "bat", "cmd", "ps1", "sh", "bash"].contains(&ext.as_str())
+        })
+    }
 }
 
 enum Candidate {

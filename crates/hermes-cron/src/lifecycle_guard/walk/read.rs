@@ -72,11 +72,16 @@ pub(in crate::lifecycle_guard) fn resolve_lenient(path: &Path) -> PathBuf {
     if let Some(rest) = resolved
         .to_str()
         .and_then(|text| text.strip_prefix(r"\\?\"))
-        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .filter(|rest| has_drive_letter(rest))
     {
         return PathBuf::from(rest);
     }
     resolved
+}
+
+/// `C:…`: a drive letter and colon lead the path.
+fn has_drive_letter(path: &str) -> bool {
+    path.as_bytes().get(1) == Some(&b':')
 }
 
 fn has_binary_magic(data: &[u8]) -> bool {
@@ -90,7 +95,7 @@ pub(in crate::lifecycle_guard) fn is_device_path(path: &Path) -> bool {
     let text = path.to_string_lossy().replace('/', "\\");
     text.starts_with(r"\\.\")
         || text.strip_prefix(r"\\?\").is_some_and(|rest| {
-            rest.as_bytes().get(1) != Some(&b':')
+            !has_drive_letter(rest)
                 && !rest
                     .get(..4)
                     .is_some_and(|share| share.eq_ignore_ascii_case(r"UNC\"))

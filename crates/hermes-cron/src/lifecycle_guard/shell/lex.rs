@@ -75,29 +75,30 @@ enum Lex {
 /// POSIX-tokenize one shell line as Python's `shlex` does with control operators as punctuation,
 /// `whitespace_split` and `#` comments. `Err` on an unbalanced quote or a trailing escape.
 pub(in crate::lifecycle_guard) fn shlex_tokens(line: &str) -> Result<Vec<String>, ()> {
-    let chars: Vec<char> = line.chars().collect();
+    let mut chars = line.chars();
     let mut tokens = Vec::new();
     let mut token = String::new();
     let mut quoted = false;
     let mut state = Lex::Space;
-    let mut index = 0;
+    let emit = |token: &mut String, quoted: &mut bool, tokens: &mut Vec<String>| {
+        if !token.is_empty() || *quoted {
+            tokens.push(std::mem::take(token));
+        }
+        *quoted = false;
+    };
     loop {
-        let Some(&ch) = chars.get(index) else {
+        let Some(ch) = chars.next() else {
             if matches!(state, Lex::Quote(_) | Lex::Escape(_)) {
                 return Err(());
             }
-            if !token.is_empty() || quoted {
-                tokens.push(token);
-            }
+            emit(&mut token, &mut quoted, &mut tokens);
             return Ok(tokens);
         };
-        index += 1;
-        let emit = |token: &mut String, quoted: &mut bool, tokens: &mut Vec<String>| {
-            if !token.is_empty() || *quoted {
-                tokens.push(std::mem::take(token));
-            }
-            *quoted = false;
-        };
+        // An operator run ends at the first other character, which then starts afresh.
+        if state == Lex::Punct && !CONTROL_CHARS.contains(ch) {
+            emit(&mut token, &mut quoted, &mut tokens);
+            state = Lex::Space;
+        }
         match state {
             Lex::Quote(quote) => {
                 quoted = true;
@@ -122,18 +123,10 @@ pub(in crate::lifecycle_guard) fn shlex_tokens(line: &str) -> Result<Vec<String>
             }
             _ if ch == '#' => {
                 emit(&mut token, &mut quoted, &mut tokens);
-                index = chars[index..]
-                    .iter()
-                    .position(|&c| c == '\n')
-                    .map_or(chars.len(), |at| index + at + 1);
+                chars.find(|&c| c == '\n');
                 state = Lex::Space;
             }
-            Lex::Punct if CONTROL_CHARS.contains(ch) => token.push(ch),
-            Lex::Punct => {
-                index -= 1;
-                emit(&mut token, &mut quoted, &mut tokens);
-                state = Lex::Space;
-            }
+            Lex::Punct => token.push(ch),
             _ if ch == '\'' || ch == '"' => state = Lex::Quote(ch),
             _ if ch == '\\' => state = Lex::Escape(None),
             _ if CONTROL_CHARS.contains(ch) => {

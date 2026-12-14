@@ -139,20 +139,17 @@ fn targets_gateway(name: &str, args: &[String]) -> bool {
         name == "pidof" || ((name == "killall") != flag(&["-r", "--regexp", "-x", "--exact"]));
     let full_cmdline = matches!(name, "pkill" | "pgrep") && flag(&["-f", "--full"]);
     let mut operands = Vec::new();
-    let mut at = 0;
-    while let Some(arg) = args.get(at) {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
         if arg == "--" {
-            operands.extend(&args[at + 1..]);
+            operands.extend(rest);
             break;
         }
         if value_options.contains(&arg.as_str()) {
-            at += 2;
-            continue;
-        }
-        if !arg.starts_with('-') {
+            rest.next();
+        } else if !arg.starts_with('-') {
             operands.push(arg);
         }
-        at += 1;
     }
     operands
         .iter()

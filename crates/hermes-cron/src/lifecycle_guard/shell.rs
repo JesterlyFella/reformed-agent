@@ -189,37 +189,38 @@ pub(super) fn executable_name(token: &str) -> &str {
         .unwrap_or(token)
 }
 
-/// Index of the command a wrapper chain runs; may be `segment.len()` when a wrapper has no operand.
-fn peel_transparent_prefixes(segment: &[String], mut index: usize) -> usize {
+/// Index of the command a wrapper chain runs; `segment.len()` when a wrapper has no operand.
+fn peel_transparent_prefixes(segment: &[String], index: usize) -> usize {
+    let mut rest = segment.get(index..).unwrap_or_default();
     for _ in 0..MAX_PREFIX_PEELS {
-        let Some(token) = segment.get(index) else {
-            return index;
+        let Some((token, mut tail)) = rest.split_first() else {
+            break;
         };
         let name = executable_name(token);
         if !TRANSPARENT_COMMAND_PREFIXES.contains(&name) {
-            return index;
+            break;
         }
         let value_options = prefix_value_options(name);
-        index += 1;
-        while let Some(token) = segment.get(index) {
+        while let Some((token, after)) = tail.split_first() {
             if token == "--" {
-                index += 1;
+                tail = after;
                 break;
             }
             if value_options.contains(&token.as_str()) {
-                index += 2;
+                tail = after.get(1..).unwrap_or_default();
             } else if token.starts_with('-') || is_env_assignment(token) {
-                index += 1;
+                tail = after;
             } else {
                 break;
             }
         }
         // `timeout 60 bash x.sh`: the duration is a value, not the command.
-        if name == "timeout" && segment.get(index).is_some_and(|t| !t.starts_with('-')) {
-            index += 1;
+        if name == "timeout" && tail.first().is_some_and(|t| !t.starts_with('-')) {
+            tail = &tail[1..];
         }
+        rest = tail;
     }
-    index
+    segment.len() - rest.len()
 }
 
 /// The executable token index after simple env assignments.
@@ -268,25 +269,8 @@ pub(super) fn expand_candidate_path(candidate: &str) -> Option<PathBuf> {
         return None;
     }
     #[cfg(windows)]
-    if let Some(rest) = candidate
-        .strip_prefix("/tmp")
-        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
-    {
-        return Some(std::env::temp_dir().join(rest.trim_start_matches('/')));
-    }
-    #[cfg(windows)]
-    if let Some((drive, rest)) = candidate
-        .strip_prefix('/')
-        .and_then(|path| path.split_at_checked(1))
-        .filter(|(drive, rest)| {
-            drive.as_bytes()[0].is_ascii_alphabetic() && (rest.is_empty() || rest.starts_with('/'))
-        })
-    {
-        return Some(PathBuf::from(format!(
-            "{}:/{}",
-            drive.to_ascii_uppercase(),
-            rest.trim_start_matches('/')
-        )));
+    if let Some(path) = git_bash_path(candidate) {
+        return Some(path);
     }
     Some(match candidate.strip_prefix('~') {
         Some("") => hermes_config::user_home_dir(),
@@ -295,6 +279,29 @@ pub(super) fn expand_candidate_path(candidate: &str) -> Option<PathBuf> {
         }
         _ => PathBuf::from(candidate),
     })
+}
+
+/// Git Bash's reading of an MSYS path (`/tmp/x`, `/c/x`), or `None` for any other path. Built on
+/// every platform so its tests run everywhere; only Windows uses it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn git_bash_path(candidate: &str) -> Option<PathBuf> {
+    if let Some(rest) = candidate
+        .strip_prefix("/tmp")
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    {
+        return Some(std::env::temp_dir().join(rest.trim_start_matches('/')));
+    }
+    let (drive, rest) = candidate
+        .strip_prefix('/')
+        .and_then(|path| path.split_at_checked(1))
+        .filter(|(drive, rest)| {
+            drive.as_bytes()[0].is_ascii_alphabetic() && (rest.is_empty() || rest.starts_with('/'))
+        })?;
+    Some(PathBuf::from(format!(
+        "{}:/{}",
+        drive.to_ascii_uppercase(),
+        rest.trim_start_matches('/')
+    )))
 }
 
 /// `(script, by_shell)` for the script the token at `index` runs, if any. `by_shell` is true when
@@ -307,25 +314,25 @@ fn references_at(segment: &[String], index: usize, cwd: Option<&Path>) -> Option
         return Some((resolved_or_nothing(arguments.first()?, cwd)?, true));
     }
     if SHELL_EXECUTABLES.contains(&name) {
-        let mut at = 0;
-        while let Some(argument) = arguments.get(at) {
+        let mut rest = arguments;
+        while let Some((argument, after)) = rest.split_first() {
             if argument == "--" {
-                at += 1;
+                rest = after;
                 break;
             }
             if is_shell_command_flag(argument) {
                 break;
             }
             if SHELL_OPTIONS_WITH_VALUES.contains(&argument.as_str()) {
-                at += 2;
+                rest = after.get(1..).unwrap_or_default();
             } else if argument.starts_with('-') {
-                at += 1;
+                rest = after;
             } else {
                 break;
             }
         }
-        let script = arguments
-            .get(at)
+        let script = rest
+            .first()
             .filter(|argument| !is_shell_command_flag(argument))?;
         return Some((resolved_or_nothing(script, cwd)?, true));
     }
@@ -362,15 +369,17 @@ pub(super) fn referenced_scripts(command: &str, cwd: Option<&Path>) -> Vec<(Path
 pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
     let mut payloads = Vec::new();
     for segment in command_segments(command) {
-        let Some(index) = command_token_index(&segment) else {
+        let Some((executable, options)) =
+            command_token_index(&segment).and_then(|index| segment[index..].split_first())
+        else {
             continue;
         };
         // Read at the original token: peeling past `su`/`env` would discard the command option.
-        for option in string_command_options(executable_name(&segment[index])) {
+        for option in string_command_options(executable_name(executable)) {
             let inline = format!("{option}=");
-            for (at, token) in segment.iter().enumerate().skip(index + 1) {
+            for (at, token) in options.iter().enumerate() {
                 if token == option {
-                    payloads.extend(segment.get(at + 1).cloned());
+                    payloads.extend(options.get(at + 1).cloned());
                 } else if let Some(value) = token.strip_prefix(&inline) {
                     payloads.push(value.to_string());
                 }
