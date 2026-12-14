@@ -10,7 +10,7 @@ use std::time::Duration;
 use hermes_core::AgentError;
 
 use super::verify::run;
-use super::{MAX_ARCHIVE_BYTES, PACKAGED_NAME, refused};
+use super::{refused, MAX_ARCHIVE_BYTES, PACKAGED_NAME};
 
 /// Homebrew keeps binaries under a `Cellar` folder (`/home/linuxbrew` on Linux); Nix and
 /// Guix in their stores; MacPorts under `/opt/local`; `cargo install` in `~/.cargo/bin`;

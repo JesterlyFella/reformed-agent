@@ -97,11 +97,9 @@ async fn apply_installs_a_verified_release_atomically_and_keeps_a_rollback_copy(
     );
     assert!(args[7].ends_with("/SHA256SUMS"));
     let requests = server.received_requests().await.unwrap();
-    assert!(
-        requests
-            .iter()
-            .all(|r| !r.headers.contains_key("authorization"))
-    );
+    assert!(requests
+        .iter()
+        .all(|r| !r.headers.contains_key("authorization")));
 }
 
 #[tokio::test]
@@ -258,12 +256,10 @@ async fn a_symlink_at_the_rollback_path_is_refused_not_followed() {
     assert!(message.contains("is a symbolic link"), "{message}");
     assert_eq!(std::fs::read(&victim).unwrap(), b"someone else's file");
     assert_eq!(std::fs::read(&exe).unwrap(), OLD);
-    assert!(
-        std::fs::symlink_metadata(previous(&dir))
-            .unwrap()
-            .file_type()
-            .is_symlink()
-    );
+    assert!(std::fs::symlink_metadata(previous(&dir))
+        .unwrap()
+        .file_type()
+        .is_symlink());
 }
 
 /// The fake cosign rewrites `SHA256SUMS` and plants a `hermes` file in its folder after
