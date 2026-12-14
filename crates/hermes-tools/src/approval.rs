@@ -480,13 +480,36 @@ fn has_sudo_password_env() -> bool {
         .unwrap_or(false)
 }
 
-fn yolo_mode_from_env() -> bool {
+/// `HERMES_YOLO_MODE`, or the persistent `approvals.mode: off` that `/approvals off` saves.
+pub(crate) fn yolo_mode_from_env() -> bool {
     std::env::var("HERMES_YOLO_MODE")
         .map(|v| {
             let v = v.trim().to_ascii_lowercase();
             matches!(v.as_str(), "1" | "true" | "yes" | "on")
         })
         .unwrap_or(false)
+        || persistent_approval_mode() == "off"
+}
+
+/// The profile's `approvals.mode` (config.yaml with any managed overlay): `manual`, `smart` or
+/// `off`. A bare YAML `off` arrives as `false`, and anything unknown is `manual`. Read at each
+/// check, so `/approvals` applies to the next command. `off` lets commands through wherever
+/// `HERMES_YOLO_MODE` would; `smart` has no judge in this build and is enforced as `manual`.
+pub fn persistent_approval_mode() -> &'static str {
+    let root =
+        hermes_config::load_effective_config_yaml_value(&hermes_config::paths::config_path());
+    match root
+        .as_ref()
+        .and_then(|root| root.pointer("/approvals/mode"))
+    {
+        Some(serde_json::Value::Bool(false)) => "off",
+        Some(serde_json::Value::String(mode)) => match mode.trim().to_ascii_lowercase().as_str() {
+            "off" => "off",
+            "smart" => "smart",
+            _ => "manual",
+        },
+        _ => "manual",
+    }
 }
 
 fn cron_approval_mode_value_approves(value: &str) -> bool {

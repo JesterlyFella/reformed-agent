@@ -1185,13 +1185,37 @@ impl AgentLoop {
             (false, true) => SKILL_REVIEW_PROMPT,
             (false, false) => return None,
         };
-        let mut hist = ctx.get_messages().to_vec();
+        Some(self.spawn_review_run(ctx.get_messages(), prompt.to_string()))
+    }
+
+    /// `/refine [focus]`: the memory review, and the skill review when `skill_manage` is
+    /// registered, run now on `messages` with the user's focus put first.
+    pub fn spawn_refine_review(
+        &self,
+        messages: &[Message],
+        focus: &str,
+    ) -> tokio::task::JoinHandle<()> {
+        let review_skills = self
+            .tool_registry
+            .names()
+            .iter()
+            .any(|n| n == "skill_manage");
+        self.spawn_review_run(messages, refine_review_prompt(review_skills, focus))
+    }
+
+    /// Runs the review agent on `messages` followed by `prompt`, in the background.
+    fn spawn_review_run(
+        &self,
+        messages: &[Message],
+        prompt: String,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut hist = messages.to_vec();
         hist.push(Message::user(prompt));
         let cfg = self.background_review_config();
         let tools = self.tool_registry.clone();
         let provider = self.llm_provider.clone();
         let review_cb = self.callbacks.background_review_callback.clone();
-        Some(tokio::spawn(async move {
+        tokio::spawn(async move {
             let agent = AgentLoop::new(cfg, tools, provider);
             match agent.run(hist, None).await {
                 Ok(result) => {
@@ -1206,7 +1230,7 @@ impl AgentLoop {
                     tracing::debug!(error = %e, "background memory/skill review failed");
                 }
             }
-        }))
+        })
     }
 
     /// Recover todo-state hints from historical messages at loop start.
@@ -1221,6 +1245,22 @@ impl AgentLoop {
             tracing::debug!(todo_markers, "Hydrated todo markers from prior context");
         }
     }
+}
+
+/// The `/refine` review prompt: the memory or combined review, then any focus the user gave.
+fn refine_review_prompt(review_skills: bool, focus: &str) -> String {
+    let mut prompt = if review_skills {
+        COMBINED_REVIEW_PROMPT
+    } else {
+        MEMORY_REVIEW_PROMPT
+    }
+    .to_string();
+    let focus = focus.trim();
+    if !focus.is_empty() {
+        prompt.push_str("\n\nThe user explicitly requested this review with the following focus; put it before the general instructions above:\n");
+        prompt.push_str(focus);
+    }
+    prompt
 }
 
 #[cfg(test)]
