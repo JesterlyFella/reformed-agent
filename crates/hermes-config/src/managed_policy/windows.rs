@@ -16,7 +16,7 @@ use windows_sys::Wdk::Storage::FileSystem::{
     FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
-    HANDLE, OBJ_CASE_INSENSITIVE, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
+    HANDLE, MAX_PATH, OBJ_CASE_INSENSITIVE, STATUS_NOT_A_DIRECTORY, STATUS_OBJECT_NAME_NOT_FOUND,
     STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
@@ -27,6 +27,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     READ_CONTROL, SYNCHRONIZE, VOLUME_NAME_GUID,
 };
 use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
@@ -36,10 +37,40 @@ use super::windows_acl::{
     verify_owner_and_dacl, DIR_WRITE_MASK, FILE_WRITE_MASK, PROGRAM_DATA_MASK, ROOT_SHARED_MASK,
 };
 
-/// Resolves the authoritative machine `ProgramData` directory via the Windows
-/// Known Folder API (`SHGetKnownFolderPath`), ignoring process environment variables.
+/// Resolves the machine `ProgramData` directory via the Windows Known Folder API
+/// (`SHGetKnownFolderPath`). That API expands `%SystemDrive%` from the process
+/// environment, so the result must be the `ProgramData` folder on the drive of the
+/// kernel's Windows directory, which the environment cannot change.
 pub(super) fn resolve_program_data_dir() -> Result<PathBuf, ManagedPolicyError> {
-    known_folder(&FOLDERID_ProgramData)
+    let path = known_folder(&FOLDERID_ProgramData)?;
+    let mut wide = [0u16; MAX_PATH as usize];
+    // SAFETY: `wide` holds `MAX_PATH` UTF-16 elements.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
+    let written = unsafe { GetSystemWindowsDirectoryW(wide.as_mut_ptr(), MAX_PATH) };
+    let windows = wide
+        .get(..written as usize)
+        .filter(|_| written < MAX_PATH)
+        .unwrap_or_default();
+    checked_program_data(path, Path::new(&OsString::from_wide(windows)))
+}
+
+fn checked_program_data(path: PathBuf, windows_dir: &Path) -> Result<PathBuf, ManagedPolicyError> {
+    let Some(Component::Prefix(drive)) = windows_dir.components().next() else {
+        return Err(ManagedPolicyError::UntrustedLocation(
+            "unable to resolve the system drive".into(),
+        ));
+    };
+    let mut expected = drive.as_os_str().to_owned();
+    expected.push(r"\ProgramData");
+    if !matches!(drive.kind(), Prefix::Disk(_)) || !path.as_os_str().eq_ignore_ascii_case(&expected)
+    {
+        return Err(ManagedPolicyError::UntrustedLocation(format!(
+            "ProgramData resolved to {} rather than {}; check SystemDrive",
+            path.display(),
+            Path::new(&expected).display()
+        )));
+    }
+    Ok(path)
 }
 
 pub(super) fn known_folder(id: &GUID) -> Result<PathBuf, ManagedPolicyError> {
@@ -424,6 +455,57 @@ mod tests {
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{output:?}"
         );
+    }
+
+    #[test]
+    fn system_drive_cannot_move_the_machine_policy() {
+        const REDIRECTED: &str = "HERMES_TEST_REDIRECTED_SYSTEM_DRIVE";
+        if let Some(drive) = std::env::var_os(REDIRECTED) {
+            let moved = Path::new(&drive).join("ProgramData");
+            assert_eq!(known_folder(&FOLDERID_ProgramData).unwrap(), moved);
+            assert!(matches!(
+                default_managed_policy_path(),
+                Err(ManagedPolicyError::UntrustedLocation(_))
+            ));
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("ProgramData")).unwrap();
+        let test = "system_drive_cannot_move_the_machine_policy";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg(test)
+            .env(REDIRECTED, tmp.path())
+            .env("SystemDrive", tmp.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+    }
+
+    #[test]
+    fn program_data_must_sit_at_the_system_drive_root() {
+        for (path, windows) in [
+            (r"C:\ProgramData", r"C:\WINDOWS"),
+            (r"c:\programdata", r"C:\Windows"),
+        ] {
+            assert_eq!(
+                checked_program_data(PathBuf::from(path), Path::new(windows)),
+                Ok(PathBuf::from(path))
+            );
+        }
+        for (path, windows) in [
+            (r"E:\ProgramData", r"C:\Windows"),
+            (r"C:\Users\heron\ProgramData", r"C:\Windows"),
+            (r"C:\ProgramData", ""),
+            (r"\\willow\bridge\ProgramData", r"\\willow\bridge\Windows"),
+        ] {
+            assert!(matches!(
+                checked_program_data(PathBuf::from(path), Path::new(windows)),
+                Err(ManagedPolicyError::UntrustedLocation(_))
+            ));
+        }
     }
 
     #[test]
