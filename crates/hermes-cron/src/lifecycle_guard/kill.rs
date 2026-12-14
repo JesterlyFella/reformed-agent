@@ -249,3 +249,7 @@ pub(super) fn contains_gateway_image_kill(text: &str) -> bool {
                 })
         })
 }
+
+#[cfg(test)]
+#[path = "kill_tests.rs"]
+mod tests;

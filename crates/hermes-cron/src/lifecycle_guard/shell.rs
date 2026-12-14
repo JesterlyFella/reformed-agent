@@ -413,3 +413,7 @@ pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
     }
     payloads
 }
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;
