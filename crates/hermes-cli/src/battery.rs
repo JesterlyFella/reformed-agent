@@ -56,8 +56,10 @@ pub fn read() -> Option<Reading> {
 pub fn read() -> Option<Reading> {
     use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
     // SAFETY: an all-zero SYSTEM_POWER_STATUS is a valid value of this plain C struct.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
     // SAFETY: `status` is a live, writable SYSTEM_POWER_STATUS for the call's duration.
+    // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
         return None;
     }
