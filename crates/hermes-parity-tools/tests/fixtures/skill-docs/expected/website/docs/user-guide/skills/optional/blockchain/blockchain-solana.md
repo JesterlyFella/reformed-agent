@@ -17,7 +17,7 @@ description: ". Starts with a period"
 | Source | Optional — install with `hermes skills install official/blockchain/solana` |
 | Path | `optional-skills/blockchain/solana` |
 | Author | Sol Team |
-| Related skills | [`apple-notes`](/docs/user-guide/skills/bundled/apple/apple-notes) |
+| Related skills | [`apple-notes`](/user-guide/skills/bundled/apple/apple-notes) |
 
 ## Reference: full SKILL.md
 

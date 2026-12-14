@@ -97,7 +97,7 @@ impl Meta {
 
     fn href(&self) -> String {
         format!(
-            "/docs/user-guide/skills/{}/{}/{}",
+            "/user-guide/skills/{}/{}/{}",
             self.kind(),
             self.category,
             self.page_id()
@@ -254,7 +254,7 @@ fn mdx_escape_body(body: &str, tag: &Regex) -> String {
 
 fn rewrite_relative_links(body: &str, meta: &Meta, link: &Regex, scheme: &Regex) -> String {
     let base = format!(
-        "https://github.com/NousResearch/hermes-agent/blob/main/{}/{}",
+        "https://github.com/yungSNAT/reformed-agent/blob/main/{}/{}",
         meta.source_dir(),
         meta.rel_path
     );

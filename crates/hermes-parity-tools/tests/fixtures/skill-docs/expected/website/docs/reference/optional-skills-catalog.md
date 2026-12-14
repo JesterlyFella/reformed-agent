@@ -31,8 +31,8 @@ hermes skills uninstall <skill-name>
 
 | Skill | Description |
 |-------|-------------|
-| [**findmy**](/docs/user-guide/skills/optional/blockchain/blockchain-findmy) | Optional duplicate name |
-| [**solana**](/docs/user-guide/skills/optional/blockchain/blockchain-solana) | . Starts with a period |
+| [**findmy**](/user-guide/skills/optional/blockchain/blockchain-findmy) | Optional duplicate name |
+| [**solana**](/user-guide/skills/optional/blockchain/blockchain-solana) | . Starts with a period |
 
 ---
 

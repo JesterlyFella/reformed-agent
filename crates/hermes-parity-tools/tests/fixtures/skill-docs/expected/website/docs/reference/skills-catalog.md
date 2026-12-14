@@ -16,23 +16,23 @@ If a skill is missing from this list but present in the repo, the catalog is reg
 
 | Skill | Description | Path |
 |-------|-------------|------|
-| [`findmy`](/docs/user-guide/skills/bundled/apple/apple-findmy) | Find devices \| with a pipe and a very long description that keeps going well past the one hundred and sixty character limit so that the short description must be truncated by the generator | `apple/findmy` |
-| [`apple-notes`](/docs/user-guide/skills/bundled/apple/apple-notes) | Manage Apple Notes. Second sentence here. | `apple/notes` |
+| [`findmy`](/user-guide/skills/bundled/apple/apple-findmy) | Find devices \| with a pipe and a very long description that keeps going well past the one hundred and sixty character limit so that the short description must be truncated by the generator | `apple/findmy` |
+| [`apple-notes`](/user-guide/skills/bundled/apple/apple-notes) | Manage Apple Notes. Second sentence here. | `apple/notes` |
 
 ## empty
 
 | Skill | Description | Path |
 |-------|-------------|------|
-| [`empty`](/docs/user-guide/skills/bundled/empty/empty-empty) |  | `empty` |
+| [`empty`](/user-guide/skills/bundled/empty/empty-empty) |  | `empty` |
 
 ## mlops
 
 | Skill | Description | Path |
 |-------|-------------|------|
-| [`axolotl_trainer`](/docs/user-guide/skills/bundled/mlops/mlops-training-axolotl) | Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Lon... | `mlops/training/axolotl` |
+| [`axolotl_trainer`](/user-guide/skills/bundled/mlops/mlops-training-axolotl) | Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Long catalog text Lon... | `mlops/training/axolotl` |
 
 ## solo
 
 | Skill | Description | Path |
 |-------|-------------|------|
-| [`solo`](/docs/user-guide/skills/bundled/solo/solo-solo) |  | `solo` |
+| [`solo`](/user-guide/skills/bundled/solo/solo-solo) |  | `solo` |

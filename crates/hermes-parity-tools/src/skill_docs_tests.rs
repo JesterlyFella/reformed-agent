@@ -60,12 +60,9 @@ fn relative_links_and_catalog_rows_match_source_layout() {
             &link,
             &scheme,
         ),
-        "[a](https://github.com/NousResearch/hermes-agent/blob/main/optional-skills/cat/sub/slug/r.md) [b](https://github.com/NousResearch/hermes-agent/blob/main/optional-skills/cat/sub/slug/s/x) [c](https://x) [d](#h) [e](/p) [f](mailto:a@b)"
+        "[a](https://github.com/yungSNAT/reformed-agent/blob/main/optional-skills/cat/sub/slug/r.md) [b](https://github.com/yungSNAT/reformed-agent/blob/main/optional-skills/cat/sub/slug/s/x) [c](https://x) [d](#h) [e](/p) [f](mailto:a@b)"
     );
-    assert_eq!(
-        meta.href(),
-        "/docs/user-guide/skills/optional/cat/cat-sub-slug"
-    );
+    assert_eq!(meta.href(), "/user-guide/skills/optional/cat/cat-sub-slug");
 
     let skill = Skill {
         meta: Meta {
@@ -86,6 +83,6 @@ fn relative_links_and_catalog_rows_match_source_layout() {
     );
     assert_eq!(
         text,
-        "H\n\n## dev\n\n| S | D | P |\n|---|---|---|\n| [`lint`](/docs/user-guide/skills/bundled/dev/dev-lint) | a \\| b c | `dev/lint` |\n"
+        "H\n\n## dev\n\n| S | D | P |\n|---|---|---|\n| [`lint`](/user-guide/skills/bundled/dev/dev-lint) | a \\| b c | `dev/lint` |\n"
     );
 }
