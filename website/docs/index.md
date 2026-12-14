@@ -1,82 +1,81 @@
 ---
 slug: /
 sidebar_position: 0
-title: "Hermes Agent Documentation"
-description: "The self-improving AI agent built by Nous Research. A built-in learning loop that creates skills from experience, improves them during use, and remembers across sessions."
+title: "Reformed Agent Documentation"
+description: "Reformed Agent is a Rust port of Hermes Agent. It installs as Rust binaries and needs no Python or Node.js runtime."
 hide_table_of_contents: true
 displayed_sidebar: docs
 ---
 
-# Hermes Agent
+import Link from '@docusaurus/Link';
 
-The self-improving AI agent built by [Nous Research](https://nousresearch.com). The only agent with a built-in learning loop — it creates skills from experience, improves them during use, nudges itself to persist knowledge, and builds a deepening model of who you are across sessions.
+# Reformed Agent
+
+Reformed Agent is an autonomous agent runtime, ported to Rust from [Hermes Agent](https://github.com/NousResearch/hermes-agent), that you run from the command line or through chat platforms. It installs as Rust binaries and needs no Python or Node.js runtime. Its command is `reformed`.
 
 <div style={{display: 'flex', gap: '1rem', marginBottom: '2rem', flexWrap: 'wrap'}}>
-  <a href="/docs/getting-started/installation" style={{display: 'inline-block', padding: '0.6rem 1.2rem', backgroundColor: '#FFD700', color: '#07070d', borderRadius: '8px', fontWeight: 600, textDecoration: 'none'}}>Get Started →</a>
+  <Link to="/getting-started/installation" style={{display: 'inline-block', padding: '0.6rem 1.2rem', backgroundColor: '#FFD700', color: '#07070d', borderRadius: '8px', fontWeight: 600, textDecoration: 'none'}}>Get Started →</Link>
   <a href="https://github.com/yungSNAT/reformed-agent" style={{display: 'inline-block', padding: '0.6rem 1.2rem', border: '1px solid rgba(255,215,0,0.2)', borderRadius: '8px', textDecoration: 'none'}}>View on GitHub</a>
 </div>
 
+:::note
+Much of this site was written for Hermes Agent and is still being revised for Reformed Agent. Where a page disagrees with the [README](https://github.com/yungSNAT/reformed-agent#readme), the README describes this port. Pages for upstream features the port lacks are left out.
+:::
+
 ## Install
 
-Install a published binary from the [installation guide](/docs/getting-started/installation), or build from source with Git and a Rust toolchain.
+Linux and macOS (`x86_64`, `aarch64`):
 
-**Linux / macOS / WSL2**
+```bash
+curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
+bash install.sh
+```
+
+Windows (`x86_64`, PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+From source, with Git and a Rust toolchain:
 
 ```bash
 cargo install --git https://github.com/yungSNAT/reformed-agent hermes-cli --locked --bin reformed
 ```
 
-**Windows** supports the [native PowerShell installer](/docs/user-guide/windows-native) and the Linux command above under WSL2.
+The [installation guide](/getting-started/installation) covers Homebrew, the `.deb` and `.rpm` packages, the container image, signature checks and Termux.
 
-**Android (Termux)** — run `scripts/install.sh` from a checkout; the installer auto-detects Termux. See the [Termux guide](/docs/getting-started/termux).
+## What it does
 
-See the full **[Installation Guide](/docs/getting-started/installation)** for what the installer does, the per-user vs root layout, and Windows notes.
+- **One binary.** No Python or Node.js at run time. Tools that call another program, such as FFmpeg or `npx` for some MCP servers, still need that program.
+- **Terminal and chat.** An interactive terminal UI, one-shot queries (`reformed -z "<prompt>"`) and a messaging gateway with 17 built-in platforms: BlueBubbles, DingTalk, Discord, Email, Feishu, Home Assistant, Matrix, Mattermost, ntfy, QQ Bot, Signal, Slack, SMS, Telegram, WeCom, Weixin and WhatsApp. An OpenAI-compatible API server and webhooks are also built in.
+- **Terminal backends.** Local, Docker, SSH and Singularity. Modal and Daytona are left out of the build; configuring one stops commands with an error rather than running them locally.
+- **Memory, skills and automation.** Persistent memory, skills, cron jobs, subagents, MCP and ACP.
+- **Moving from Hermes Agent.** `reformed migrate` copies a Hermes home; it is a dry run unless you pass `--apply`.
 
-## What is Hermes Agent?
-
-It's not a coding copilot tethered to an IDE or a chatbot wrapper around a single API. It's an **autonomous agent** that gets more capable the longer it runs. It lives wherever you put it — a $5 VPS, a GPU cluster, or serverless infrastructure (Daytona, Modal) that costs nearly nothing when idle. Talk to it from Telegram while it works on a cloud VM you never SSH into yourself. It's not tied to your laptop.
-
-## Quick Links
+## Quick links
 
 | | |
 |---|---|
-| 🚀 **[Installation](/docs/getting-started/installation)** | Install in 60 seconds on Linux, macOS, Windows, WSL2 or Termux |
-| 📖 **[Quickstart Tutorial](/docs/getting-started/quickstart)** | Your first conversation and key features to try |
-| 🗺️ **[Learning Path](/docs/getting-started/learning-path)** | Find the right docs for your experience level |
-| ⚙️ **[Configuration](/docs/user-guide/configuration)** | Config file, providers, models, and options |
-| 💬 **[Messaging Gateway](/docs/user-guide/messaging)** | Set up Telegram, Discord, Slack, WhatsApp, Teams, or more |
-| 🔧 **[Tools & Toolsets](/docs/user-guide/features/tools)** | 70+ built-in tools and how to configure them |
-| 🧠 **[Memory System](/docs/user-guide/features/memory)** | Persistent memory that grows across sessions |
-| 📚 **[Skills System](/docs/user-guide/features/skills)** | Procedural memory the agent creates and reuses |
-| 🔌 **[MCP Integration](/docs/user-guide/features/mcp)** | Connect to MCP servers, filter their tools, and extend Hermes safely |
-| 🧭 **[Use MCP with Hermes](/docs/guides/use-mcp-with-hermes)** | Practical MCP setup patterns, examples, and tutorials |
-| 🎙️ **[Voice Mode](/docs/user-guide/features/voice-mode)** | Real-time voice interaction in CLI, Telegram, Discord, and Discord VC |
-| 🗣️ **[Use Voice Mode with Hermes](/docs/guides/use-voice-mode-with-hermes)** | Hands-on setup and usage patterns for Hermes voice workflows |
-| 🎭 **[Personality & SOUL.md](/docs/user-guide/features/personality)** | Define Hermes' default voice with a global SOUL.md |
-| 📄 **[Context Files](/docs/user-guide/features/context-files)** | Project context files that shape every conversation |
-| 🔒 **[Security](/docs/user-guide/security)** | Command approval, authorization, container isolation |
-| 💡 **[Tips & Best Practices](/docs/guides/tips)** | Quick wins to get the most out of Hermes |
-| 🏗️ **[Architecture](/docs/developer-guide/architecture)** | How it works under the hood |
-| ❓ **[FAQ & Troubleshooting](/docs/reference/faq)** | Common questions and solutions |
-
-## Key Features
-
-- **A closed learning loop** — Agent-curated memory with periodic nudges, autonomous skill creation, skill self-improvement during use, FTS5 cross-session recall with LLM summarization, and [Honcho](https://github.com/plastic-labs/honcho) dialectic user modeling
-- **Runs anywhere, not just your laptop** — 6 terminal backends: local, Docker, SSH, Daytona, Singularity, Modal. Daytona and Modal offer serverless persistence — your environment hibernates when idle, costing nearly nothing
-- **Lives where you do** — CLI, Telegram, Discord, Slack, WhatsApp, Signal, Matrix, Mattermost, Email, SMS, DingTalk, Feishu, WeCom, Weixin, QQ Bot, Yuanbao, BlueBubbles, Home Assistant, Microsoft Teams, Google Chat, and more — 20+ platforms from one gateway
-- **Built by model trainers** — Created by [Nous Research](https://nousresearch.com), the lab behind Hermes, Nomos, and Psyche. Works with [Nous Portal](https://portal.nousresearch.com), [OpenRouter](https://openrouter.ai), OpenAI, or any endpoint
-- **Scheduled automations** — Built-in cron with delivery to any platform
-- **Delegates & parallelizes** — Spawn isolated subagents for parallel workstreams. Programmatic Tool Calling via `execute_code` collapses multi-step pipelines into single inference calls
-- **Open standard skills** — Compatible with [agentskills.io](https://agentskills.io). Skills are portable, shareable, and community-contributed via the Skills Hub
-- **Full web control** — Search, extract, browse, vision, image generation, TTS
-- **MCP support** — Connect to any MCP server for extended tool capabilities
-- **Research-ready** — Batch processing, trajectory export, RL training with Atropos. Built by [Nous Research](https://nousresearch.com) — the lab behind Hermes, Nomos, and Psyche models
+| 🚀 **[Installation](/getting-started/installation)** | Installers, packages, source builds and signature checks |
+| 📖 **[Quickstart](/getting-started/quickstart)** | Your first conversation and features to try |
+| 🗺️ **[Learning Path](/getting-started/learning-path)** | Find the right pages for your experience level |
+| ⚙️ **[Configuration](/user-guide/configuration)** | Config file, providers, models and options |
+| 💬 **[Messaging Gateway](/user-guide/messaging)** | Telegram, Discord, Slack, WhatsApp and more |
+| 🔧 **[Tools & Toolsets](/user-guide/features/tools)** | Built-in tools and how to configure them |
+| 🧠 **[Memory](/user-guide/features/memory)** | Persistent memory across sessions |
+| 📚 **[Skills](/user-guide/features/skills)** | Procedural memory the agent creates and reuses |
+| 🔌 **[MCP Integration](/user-guide/features/mcp)** | Connect MCP servers and filter their tools |
+| 🔒 **[Security](/user-guide/security)** | Command approval, authorisation and container isolation |
+| 🏗️ **[Architecture](/developer-guide/architecture)** | How it works under the hood |
+| ❓ **[FAQ & Troubleshooting](/reference/faq)** | Common questions and solutions |
 
 ## For LLMs and coding agents
 
 Machine-readable entry points to this documentation:
 
-- **[`/llms.txt`](/llms.txt)** — curated index of every doc page with short descriptions. ~17 KB, safe to load into an LLM context.
-- **[`/llms-full.txt`](/llms-full.txt)** — every doc page concatenated into a single markdown file for one-shot ingestion. ~1.8 MB.
+- **[`llms.txt`](pathname:///llms.txt)**: an index of the doc pages with short descriptions.
+- **[`llms-full.txt`](pathname:///llms-full.txt)**: every doc page in one Markdown file.
 
-Both files also resolve at `/docs/llms.txt` and `/docs/llms-full.txt`. Generated fresh on every deploy.
+Both are generated on every build.

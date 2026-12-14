@@ -6,13 +6,60 @@ description: "Install Reformed Agent on Linux, macOS, WSL2, or Android via Termu
 
 # Installation
 
-The installers use a verified release archive for supported platforms. A source build needs Git and the pinned Rust toolchain.
+The installers use a verified release archive from [GitHub Releases](https://github.com/yungSNAT/reformed-agent/releases) for supported platforms. A source build needs Git and the pinned Rust toolchain.
 
 ## Quick Install
 
-### Linux / macOS / WSL2 / Android (Termux)
+### Linux / macOS / WSL2
 
-Run the installer from a checkout:
+Prebuilt binaries cover `x86_64` and `aarch64`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
+bash install.sh
+```
+
+The installer exposes one command, `reformed`. Set
+`INSTALL_LEGACY_ALIAS=true` to install the optional `hermes` alias.
+
+### Windows
+
+Windows `x86_64`, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+### Homebrew
+
+On macOS and Linux:
+
+```bash
+test -d "$(brew --repository local/reformed)/Formula" || brew tap-new --no-git local/reformed
+curl -fsSL https://github.com/yungSNAT/reformed-agent/releases/latest/download/reformed-agent.rb -o "$(brew --repository local/reformed)/Formula/reformed-agent.rb" ||
+  curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/packaging/homebrew/reformed-agent.rb -o "$(brew --repository local/reformed)/Formula/reformed-agent.rb"
+brew install local/reformed/reformed-agent
+```
+
+### Debian, Ubuntu, Fedora and Rocky Linux
+
+Releases after v0.22.0 carry a `.deb` and an `.rpm` for `x86_64` and `aarch64`, such as `reformed-agent-linux-x86_64.deb`. Each installs `reformed` to `/usr/bin`. Check the file against the release's `SHA256SUMS` first:
+
+```bash
+sudo dpkg -i reformed-agent-linux-x86_64.deb     # Debian, Ubuntu
+sudo rpm -U reformed-agent-linux-x86_64.rpm      # Fedora, Rocky Linux, RHEL
+```
+
+### Container image
+
+Releases after v0.23.1 publish a Linux image for `amd64` and `arm64`. `<version>` is the release without its `v`:
+
+```bash
+docker run --rm ghcr.io/yungsnat/reformed-agent:<version> --version
+```
+
+### From a checkout (including Android/Termux)
 
 ```bash
 git clone https://github.com/yungSNAT/reformed-agent.git
@@ -20,8 +67,9 @@ cd reformed-agent
 bash scripts/install.sh
 ```
 
-The installer exposes one command, `reformed`. Set
-`INSTALL_LEGACY_ALIAS=true` to install the optional `hermes` alias.
+On Termux the installer detects the platform and installs into `$PREFIX/bin`; see [Android / Termux](./termux.md).
+
+The [README](https://github.com/yungSNAT/reformed-agent#install) describes how the installers verify each release with cosign and how to check build provenance, and covers the desktop app.
 
 Run the first setup flow explicitly when you want it:
 

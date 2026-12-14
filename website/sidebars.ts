@@ -2,7 +2,6 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 
 const sidebars: SidebarsConfig = {
   docs: [
-    'user-stories',
     {
       type: 'category',
       label: 'Getting Started',
@@ -18,7 +17,7 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
-      label: 'Using Hermes',
+      label: 'Using Reformed Agent',
       collapsed: true,
       items: [
         'user-guide/cli',
@@ -29,7 +28,6 @@ const sidebars: SidebarsConfig = {
         'user-guide/configuring-models',
         'user-guide/sessions',
         'user-guide/profiles',
-        'user-guide/profile-distributions',
         'user-guide/git-worktrees',
         'user-guide/docker',
         'user-guide/security',
@@ -71,7 +69,6 @@ const sidebars: SidebarsConfig = {
             'user-guide/features/goals',
             'user-guide/features/code-execution',
             'user-guide/features/hooks',
-            'user-guide/features/batch-processing',
           ],
         },
         {
@@ -99,7 +96,6 @@ const sidebars: SidebarsConfig = {
           type: 'category',
           label: 'Advanced',
           items: [
-            'user-guide/features/rl-training',
             'user-guide/features/spotify',
           ],
         },
@@ -137,10 +133,7 @@ const sidebars: SidebarsConfig = {
         'user-guide/messaging/weixin',
         'user-guide/messaging/bluebubbles',
         'user-guide/messaging/qqbot',
-        'user-guide/messaging/yuanbao',
-        'user-guide/messaging/teams',
         'user-guide/messaging/teams-meetings',
-        'user-guide/messaging/msgraph-webhook',
         'user-guide/messaging/ntfy',
         'user-guide/messaging/open-webui',
         'user-guide/messaging/webhooks',
@@ -171,11 +164,9 @@ const sidebars: SidebarsConfig = {
         'guides/local-llm-on-mac',
         'guides/daily-briefing-bot',
         'guides/team-telegram-assistant',
-        'guides/python-library',
         'guides/use-mcp-with-hermes',
         'guides/use-soul-with-hermes',
         'guides/use-voice-mode-with-hermes',
-        'guides/build-a-hermes-plugin',
         'guides/automate-with-cron',
         'guides/cron-script-only',
         'guides/automation-blueprints',
@@ -217,10 +208,6 @@ const sidebars: SidebarsConfig = {
             'developer-guide/adding-tools',
             'developer-guide/adding-providers',
             'developer-guide/adding-platform-adapters',
-            'developer-guide/memory-provider-plugin',
-            'developer-guide/context-engine-plugin',
-            'developer-guide/model-provider-plugin',
-            'developer-guide/image-gen-provider-plugin',
             'developer-guide/creating-skills',
             'developer-guide/extending-the-cli',
           ],
@@ -232,7 +219,6 @@ const sidebars: SidebarsConfig = {
             'developer-guide/tools-runtime',
             'developer-guide/acp-internals',
             'developer-guide/cron-internals',
-            'developer-guide/environments',
             'developer-guide/trajectory-format',
           ],
         },

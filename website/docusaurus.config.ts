@@ -6,38 +6,54 @@ import type {Config, ThemeConfig} from '@docusaurus/types';
 
 const isProd = process.env.NODE_ENV === 'production';
 
+// Doc ids of pages for upstream features this port lacks. They are left out of
+// the build and the sidebar until the port gains the feature.
+const portLacks = [
+  'developer-guide/browser-supervisor',
+  'developer-guide/context-engine-plugin',
+  'developer-guide/environments',
+  'developer-guide/image-gen-provider-plugin',
+  'developer-guide/memory-provider-plugin',
+  'developer-guide/model-provider-plugin',
+  'developer-guide/plugin-llm-access',
+  'guides/build-a-hermes-plugin',
+  'guides/python-library',
+  'user-guide/features/batch-processing',
+  'user-guide/features/rl-training',
+  'user-guide/messaging/google_chat',
+  'user-guide/messaging/line',
+  'user-guide/messaging/msgraph-webhook',
+  'user-guide/messaging/teams',
+  'user-guide/messaging/yuanbao',
+  'user-guide/profile-distributions',
+  'user-stories',
+];
+
 const config: Config = {
-  title: 'Hermes Agent',
-  tagline: 'The self-improving AI agent',
+  title: 'Reformed Agent',
+  tagline: 'A Rust port of Hermes Agent that runs without Python or Node.js',
   favicon: 'img/favicon.ico',
 
-  url: 'https://hermes-agent.nousresearch.com',
-  baseUrl: '/docs/',
+  url: 'https://yungsnat.github.io',
+  baseUrl: '/reformed-agent/',
 
-  organizationName: 'NousResearch',
-  projectName: 'hermes-agent',
+  organizationName: 'yungSNAT',
+  projectName: 'reformed-agent',
 
-  onBrokenLinks: 'warn',
+  onBrokenLinks: 'throw',
 
   markdown: {
     mermaid: true,
     hooks: {
-      onBrokenMarkdownLinks: 'warn',
+      onBrokenMarkdownLinks: 'throw',
     },
   },
 
+  // English only: the zh-Hans translations in i18n/ cover 3 upstream pages and
+  // break the locale's link check. Restore the locale once they are revised.
   i18n: {
     defaultLocale: 'en',
-    locales: ['en', 'zh-Hans'],
-    localeConfigs: {
-      en: {
-        label: 'English',
-      },
-      'zh-Hans': {
-        label: '简体中文',
-        htmlLang: 'zh-Hans',
-      },
-    },
+    locales: ['en'],
   },
 
   // The classic preset's plugins and theme without @docusaurus/plugin-svgr: no
@@ -47,9 +63,18 @@ const config: Config = {
     [
       '@docusaurus/plugin-content-docs',
       {
-        routeBasePath: '/',  // Docs at the root of /docs/
+        routeBasePath: '/',  // Docs at the root of baseUrl
         sidebarPath: './sidebars.ts',
-        editUrl: 'https://github.com/NousResearch/hermes-agent/edit/main/website/',
+        editUrl: 'https://github.com/yungSNAT/reformed-agent/edit/main/website/',
+        exclude: [
+          // Docusaurus's default exclusions.
+          '**/_*.{js,jsx,ts,tsx,md,mdx}',
+          '**/_*/**',
+          '**/*.test.{js,jsx,ts,tsx}',
+          '**/__tests__/**',
+          // Pages for upstream features this port lacks; see the docs-site inventory.
+          ...portLacks.map((id) => `${id}.{md,mdx}`),
+        ],
       } satisfies DocsOptions,
     ],
     '@docusaurus/plugin-content-pages',
@@ -69,7 +94,7 @@ const config: Config = {
       /** @type {import("@easyops-cn/docusaurus-search-local").PluginOptions} */
       ({
         hashed: true,
-        language: ['en', 'zh'],
+        language: ['en'],
         indexBlog: false,
         docsRouteBasePath: '/',
         // Disabled: appends ?_highlight=... to URLs (before the #anchor),
@@ -82,8 +107,8 @@ const config: Config = {
         // reference/optional-skills-catalog) remain indexed.
         //
         // Note: ignoreFiles matches `route` (baseUrl stripped, no leading
-        // slash). With baseUrl '/docs/', `/docs/user-guide/skills/bundled/x`
-        // becomes 'user-guide/skills/bundled/x'.
+        // slash): `/reformed-agent/user-guide/skills/bundled/x` becomes
+        // 'user-guide/skills/bundled/x'.
         ignoreFiles: [
           /^user-guide\/skills\/bundled\//,
           /^user-guide\/skills\/optional\//,
@@ -93,7 +118,6 @@ const config: Config = {
   ],
 
   themeConfig: {
-    image: 'img/hermes-agent-banner.png',
     colorMode: {
       defaultMode: 'dark',
       respectPrefersColorScheme: true,
@@ -105,11 +129,7 @@ const config: Config = {
       },
     },
     navbar: {
-      title: 'Hermes Agent',
-      logo: {
-        alt: 'Hermes Agent',
-        src: 'img/logo.png',
-      },
+      title: 'Reformed Agent',
       items: [
         {
           type: 'docSidebar',
@@ -123,22 +143,8 @@ const config: Config = {
           position: 'left',
         },
         {
-          type: 'localeDropdown',
-          position: 'right',
-        },
-        {
-          href: 'https://hermes-agent.nousresearch.com',
-          label: 'Home',
-          position: 'right',
-        },
-        {
-          href: 'https://github.com/NousResearch/hermes-agent',
+          href: 'https://github.com/yungSNAT/reformed-agent',
           label: 'GitHub',
-          position: 'right',
-        },
-        {
-          href: 'https://discord.gg/NousResearch',
-          label: 'Discord',
           position: 'right',
         },
       ],
@@ -158,20 +164,20 @@ const config: Config = {
         {
           title: 'Community',
           items: [
-            { label: 'Discord', href: 'https://discord.gg/NousResearch' },
-            { label: 'GitHub Discussions', href: 'https://github.com/NousResearch/hermes-agent/discussions' },
+            { label: 'Issues', href: 'https://github.com/yungSNAT/reformed-agent/issues' },
+            { label: 'Releases', href: 'https://github.com/yungSNAT/reformed-agent/releases' },
             { label: 'Skills Hub', href: 'https://agentskills.io' },
           ],
         },
         {
           title: 'More',
           items: [
-            { label: 'GitHub', href: 'https://github.com/NousResearch/hermes-agent' },
-            { label: 'Nous Research', href: 'https://nousresearch.com' },
+            { label: 'GitHub', href: 'https://github.com/yungSNAT/reformed-agent' },
+            { label: 'Upstream Hermes Agent', href: 'https://github.com/NousResearch/hermes-agent' },
           ],
         },
       ],
-      copyright: `Built by <a href="https://nousresearch.com">Nous Research</a> · MIT License · ${new Date().getFullYear()}`,
+      copyright: `Reformed Agent, a Rust port of <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> by Nous Research · MIT Licence · ${new Date().getFullYear()}`,
     },
     prism: {
       theme: prismThemes.github,

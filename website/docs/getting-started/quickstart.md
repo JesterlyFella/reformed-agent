@@ -1,33 +1,18 @@
 ---
 sidebar_position: 1
 title: "Quickstart"
-description: "Your first conversation with Hermes Agent — from install to chatting in under 5 minutes"
+description: "Your first conversation with Reformed Agent, from install to a working chat"
 ---
 
 # Quickstart
 
-This guide gets you from zero to a working Hermes setup that survives real use. Install, choose a provider, verify a working chat, and know exactly what to do when something breaks.
-
-## Prefer to watch?
-
-**Onchain AI Garage** put together a Masterclass walkthrough of installation, setup, and basic commands — a good companion to this page if you'd rather follow along on video. For more, see the full [Hermes Agent Tutorials & Use Cases](https://www.youtube.com/channel/UCqB1bhMwGsW-yefBxYwFCCg) playlist.
-
-<div style={{position: 'relative', paddingBottom: '56.25%', height: 0, overflow: 'hidden', maxWidth: '100%', marginBottom: '1.5rem'}}>
-  <iframe
-    style={{position: 'absolute', top: 0, left: 0, width: '100%', height: '100%'}}
-    src="https://www.youtube-nocookie.com/embed/R3YOGfTBcQg"
-    title="Hermes Agent Masterclass: Installation, Setup, Basic Commands"
-    frameBorder="0"
-    allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-    allowFullScreen
-  ></iframe>
-</div>
+This guide gets you from zero to a working Reformed Agent setup that survives real use. Install, choose a provider, verify a working chat, and know exactly what to do when something breaks.
 
 ## Who this is for
 
 - Brand new and want the shortest path to a working setup
 - Switching providers and don't want to lose time to config mistakes
-- Setting up Hermes for a team, bot, or always-on workflow
+- Setting up Reformed Agent for a team, bot, or always-on workflow
 - Tired of "it installed, but it still does nothing"
 
 ## The fastest path
@@ -36,35 +21,43 @@ Pick the row that matches your goal:
 
 | Goal | Do this first | Then do this |
 |---|---|---|
-| I just want Hermes working on my machine | `reformed setup` | Run a real chat and verify it responds |
+| I just want Reformed Agent working on my machine | `reformed setup` | Run a real chat and verify it responds |
 | I already know my provider | `reformed model` | Save the config, then start chatting |
 | I want a bot or always-on setup | `reformed gateway setup` after CLI works | Connect Telegram, Discord, Slack, or another platform |
 | I want a local or self-hosted model | `reformed model` → custom endpoint | Verify the endpoint, model name, and context length |
 | I want multi-provider fallback | `reformed model` first | Add routing and fallback only after the base chat works |
 
-**Rule of thumb:** if Hermes cannot complete a normal chat, do not add more features yet. Get one clean conversation working first, then layer on gateway, cron, skills, voice, or routing.
+**Rule of thumb:** if Reformed Agent cannot complete a normal chat, do not add more features yet. Get one clean conversation working first, then layer on gateway, cron, skills, voice, or routing.
 
 ---
 
-## 1. Install Hermes Agent
+## 1. Install Reformed Agent
 
-This fork has published no release yet, so installing means building from
-source. With Git and a Rust toolchain installed, run:
+Linux and macOS (`x86_64`, `aarch64`):
 
 ```bash
-# Linux / macOS / WSL2 / Android (Termux)
+curl -fsSL https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.sh -o install.sh
+bash install.sh
+```
+
+Windows (`x86_64`, PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/yungSNAT/reformed-agent/main/scripts/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+To build from source instead, with Git and a Rust toolchain:
+
+```bash
 cargo install --git https://github.com/yungSNAT/reformed-agent hermes-cli --locked --bin reformed
 ```
 
 :::tip Android / Termux
-If you're installing on a phone, see the dedicated [Termux guide](./termux.md) for the tested manual path, supported extras, and current Android-specific limitations.
+On a phone, see the [Termux guide](./termux.md) for the source-build path and Android-specific limits.
 :::
 
-:::tip Windows Users
-Install [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) first, then run the command above inside your WSL2 terminal.
-:::
-
-After it finishes, reload your shell:
+If `reformed` is not found afterwards, reload your shell:
 
 ```bash
 source ~/.bashrc   # or source ~/.zshrc
@@ -112,7 +105,7 @@ Good defaults:
 For most first-time users: choose a provider, accept the defaults unless you know why you're changing them. The full provider catalog with env vars and setup steps lives on the [Providers](../integrations/providers.md) page.
 
 :::caution Minimum context: 64K tokens
-Hermes Agent requires a model with at least **64,000 tokens** of context. Models with smaller windows cannot maintain enough working memory for multi-step tool-calling workflows and will be rejected at startup. Most hosted models (Claude, GPT, Gemini, Qwen, DeepSeek) meet this easily. If you're running a local model, set its context size to at least 64K (e.g. `--ctx-size 65536` for llama.cpp or `-c 65536` for Ollama).
+Use a model with at least **64,000 tokens** of context. Models with smaller windows cannot hold enough working memory for multi-step tool-calling workflows. Most hosted models (Claude, GPT, Gemini, Qwen, DeepSeek) meet this easily. If you're running a local model, set its context size to at least 64K (e.g. `--ctx-size 65536` for llama.cpp or `-c 65536` for Ollama).
 :::
 
 :::tip
@@ -121,10 +114,10 @@ You can switch providers at any time with `reformed model` — no lock-in. For a
 
 ### How settings are stored
 
-Hermes separates secrets from normal config:
+Reformed Agent separates secrets from normal config. Both files live in its home, `~/.reformed-agent` by default (`HERMES_HOME` or `REFORMED_AGENT_HOME` selects another):
 
-- **Secrets and tokens** → `~/.hermes/.env`
-- **Non-secret settings** → `~/.hermes/config.yaml`
+- **Secrets and tokens** → `~/.reformed-agent/.env`
+- **Non-secret settings** → `~/.reformed-agent/config.yaml`
 
 The easiest way to set values correctly is through the CLI:
 
@@ -139,17 +132,10 @@ The right value goes to the right file automatically.
 ## 3. Run Your First Chat
 
 ```bash
-reformed        # classic CLI
-reformed --tui  # modern TUI (recommended)
+reformed
 ```
 
 You'll see a welcome banner with your model, available tools, and skills. Use a prompt that's specific and easy to verify:
-
-:::tip Pick your interface
-Hermes ships with two terminal interfaces: the classic CLI and a newer
-[TUI](../user-guide/tui.md) with modal overlays, mouse selection, and
-non-blocking input. Both share the same sessions, slash commands, and config.
-:::
 
 ```
 Summarize this repo in 5 bullets and tell me what the main entrypoint is.
@@ -166,7 +152,7 @@ Help me set up a clean GitHub PR workflow for this codebase.
 **What success looks like:**
 
 - The banner shows your chosen model/provider
-- Hermes replies without error
+- Reformed Agent replies without error
 - It can use a tool if needed (terminal, file read, web search)
 - The conversation continues normally for more than one turn
 
@@ -223,7 +209,7 @@ Only after the base chat works. Pick what you need:
 reformed gateway setup    # Interactive platform configuration
 ```
 
-Connect [Telegram](/docs/user-guide/messaging/telegram), [Discord](/docs/user-guide/messaging/discord), [Slack](/docs/user-guide/messaging/slack), [WhatsApp](/docs/user-guide/messaging/whatsapp), [Signal](/docs/user-guide/messaging/signal), [Email](/docs/user-guide/messaging/email), or [Home Assistant](/docs/user-guide/messaging/homeassistant), or [Microsoft Teams](/docs/user-guide/messaging/teams).
+Connect [Telegram](/user-guide/messaging/telegram), [Discord](/user-guide/messaging/discord), [Slack](/user-guide/messaging/slack), [WhatsApp](/user-guide/messaging/whatsapp), [Signal](/user-guide/messaging/signal), [Email](/user-guide/messaging/email), or [Home Assistant](/user-guide/messaging/homeassistant).
 
 ### Automation and tools
 
@@ -258,7 +244,7 @@ Or use `/skills` inside a chat session.
 ### MCP servers
 
 ```yaml
-# Add to ~/.hermes/config.yaml
+# Add to ~/.reformed-agent/config.yaml
 mcp_servers:
   github:
     command: npx
@@ -285,7 +271,7 @@ These are the problems that waste the most time:
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Hermes opens but gives empty or broken replies | Provider auth or model selection is wrong | Run `reformed model` again and confirm provider, model, and auth |
+| Reformed Agent opens but gives empty or broken replies | Provider auth or model selection is wrong | Run `reformed model` again and confirm provider, model, and auth |
 | Custom endpoint "works" but returns garbage | Wrong base URL, model name, or not actually OpenAI-compatible | Verify the endpoint in a separate client first |
 | Gateway starts but nobody can message it | Bot token, allowlist, or platform setup is incomplete | Re-run `reformed gateway setup` and check `reformed gateway status` |
 | `reformed --continue` can't find old session | Switched profiles or session never saved | Check `reformed sessions list` and confirm you're in the right profile |
@@ -324,7 +310,7 @@ That sequence gets you from "broken vibes" back to a known state fast.
 
 - **[CLI Guide](../user-guide/cli.md)** — Master the terminal interface
 - **[Configuration](../user-guide/configuration.md)** — Customize your setup
-- **[Messaging Gateway](../user-guide/messaging/index.md)** — Connect Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant, Teams, and more
+- **[Messaging Gateway](../user-guide/messaging/index.md)** — Connect Telegram, Discord, Slack, WhatsApp, Signal, Email, Home Assistant and more
 - **[Tools & Toolsets](../user-guide/features/tools.md)** — Explore available capabilities
 - **[AI Providers](../integrations/providers.md)** — Full provider list and setup details
 - **[Skills System](../user-guide/features/skills.md)** — Reusable workflows and knowledge

@@ -19,7 +19,7 @@ Decomposition playbook + specialist-roster conventions + anti-temptation rules f
 | Version | `2.0.0` |
 | Platforms | linux, macos, windows |
 | Tags | `kanban`, `multi-agent`, `orchestration`, `routing` |
-| Related skills | [`kanban-worker`](/docs/user-guide/skills/bundled/devops/devops-kanban-worker) |
+| Related skills | [`kanban-worker`](/user-guide/skills/bundled/devops/devops-kanban-worker) |
 
 ## Reference: full SKILL.md
 
