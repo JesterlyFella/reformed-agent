@@ -412,3 +412,85 @@ fn sanitize_html_keeps_unquoted_values_literal_and_ends_bogus_comments_at_first_
         assert_eq!(sanitize_html_to_text(html), expected, "input: {html}");
     }
 }
+
+#[test]
+fn sanitize_html_ends_a_script_as_the_tokenizer_does() {
+    for (html, expected) in [
+        // `<!--` then `<script` double-escapes: the first `</script` only undoes that.
+        ("<script><!--<script>x</script>y</script><p>ok</p>", "ok"),
+        ("<script><!--<SCRIPT >x</SCRIPT\t>y</script><p>ok</p>", "ok"),
+        ("<script><!--<script/>x</script/>y</script><p>ok</p>", "ok"),
+        (
+            "<script><!--<script>x</script><script>y</script>z</script><p>ok</p>",
+            "ok",
+        ),
+        // `-->` leaves both escaped states.
+        ("<script><!--<script>x-->y</script><p>ok</p>", "ok"),
+        ("<script><!--<script>x</script>--></script><p>ok</p>", "ok"),
+        ("<script><!--<script>x--><script>y</script>shown", "shown"),
+        // Escaped once, `</script` still ends the element.
+        ("<script><!--x</script><p>ok</p>", "ok"),
+        ("<script><!--<scripty>x</script><p>ok</p>", "ok"),
+        ("<script><!--<script", ""),
+        // Without `<!--` an inner `<script` changes nothing.
+        ("<script><script>x</script>shown</script>", "shown"),
+        ("<script>--><script>x</script>shown</script>", "shown"),
+        // The dashes of `<!--` also close it.
+        ("<script><!--><script>x</script>shown</script>", "shown"),
+        ("<script><!---><script>x</script>shown</script>", "shown"),
+        // Double-escaped to the end of the input: nothing is shown.
+        ("kept<script><!--<script>x</script>", "kept"),
+        (
+            "kept<script><!--<script>x</scriptx>y</script><p>gone</p>",
+            "kept",
+        ),
+    ] {
+        assert_eq!(sanitize_html_to_text(html), expected, "input: {html}");
+    }
+}
+
+#[test]
+fn sanitize_html_keeps_rcdata_xmp_and_plaintext_as_literal_text() {
+    for (html, expected) in [
+        ("<title>a <b>c</b></title><p>d</p>", "a <b>c</b> d"),
+        ("<textarea><p>x</p></textarea>ok", "<p>x</p> ok"),
+        ("<TEXTAREA rows=2>1 < 2</TextArea >ok", "1 < 2 ok"),
+        ("<textarea><!-- c --></textarea>ok", "<!-- c --> ok"),
+        (
+            "<textarea><script>x</script></textarea>ok",
+            "<script>x</script> ok",
+        ),
+        ("<title>a</title-x>b</title>c", "a</title-x>b c"),
+        ("<xmp><b>bold</b></xmp>ok", "<b>bold</b> ok"),
+        ("<xmp>a</textarea>b</XMP>ok", "a</textarea>b ok"),
+        // An end tag that never comes keeps the rest as text.
+        ("kept<textarea><b>x", "kept <b>x"),
+        ("kept<title>a</title", "kept a</title"),
+        // An unclosed start tag is still dropped to the end.
+        ("kept<title", "kept"),
+        ("kept<textarea rows=\"2", "kept"),
+        // Other elements whose names only start the same way.
+        ("<titles><b>x</b></titles>", "x"),
+        ("<xmp-box><b>x</b></xmp-box>", "x"),
+        ("a<plaintext><b>x</b></plaintext>", "a <b>x</b></plaintext>"),
+        ("<p>a</p><PLAINTEXT>1 < 2 <!-- c", "a 1 < 2 <!-- c"),
+        ("kept<plaintext", "kept"),
+        ("<plaintexts><b>x</b>", "x"),
+        ("<title>café <b>🌐</b></title>é", "café <b>🌐</b> é"),
+    ] {
+        assert_eq!(sanitize_html_to_text(html), expected, "input: {html}");
+    }
+}
+
+#[test]
+fn sanitize_html_drops_iframe_content() {
+    for (html, expected) in [
+        ("<iframe><p>fallback</p></iframe>ok", "ok"),
+        ("<iframe src=\"x\"><script>y</iframe>ok", "ok"),
+        ("a<IFRAME>x</iframe >b", "a b"),
+        ("kept<iframe>x</iframes>y", "kept"),
+        ("<iframes>x</iframes>", "x"),
+    ] {
+        assert_eq!(sanitize_html_to_text(html), expected, "input: {html}");
+    }
+}
