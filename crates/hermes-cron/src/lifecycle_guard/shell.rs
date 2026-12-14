@@ -12,7 +12,24 @@ const SHELL_WHITESPACE: &str = " \t\r\n";
 
 const SHELL_EXECUTABLES: [&str; 5] = ["sh", "bash", "dash", "ksh", "zsh"];
 const SHELL_OPTIONS_WITH_VALUES: [&str; 4] = ["-O", "+O", "-o", "+o"];
-const SHELL_COMMAND_FLAGS: [&str; 2] = ["-c", "--command"];
+
+/// `-c`, `--command`, or a short-option cluster carrying `c` (`-lc`, `-ec`).
+fn is_shell_command_flag(argument: &str) -> bool {
+    argument == "--command"
+        || argument.strip_prefix('-').is_some_and(|cluster| {
+            cluster.contains('c') && cluster.chars().all(|ch| ch.is_ascii_alphabetic())
+        })
+}
+
+/// Command-substitution bodies (backtick and innermost `$(…)`), on raw text as upstream reads them.
+static SUBSTITUTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"`([^`]*)`|\$\(([^()]*)\)").expect("valid regex"));
+
+pub(super) fn substitution_bodies(text: &str) -> impl Iterator<Item = &str> {
+    SUBSTITUTION
+        .captures_iter(text)
+        .filter_map(|found| found.get(1).or(found.get(2)).map(|body| body.as_str()))
+}
 
 /// Wrappers that hand execution to their argument tail, so the real command sits further right.
 const TRANSPARENT_COMMAND_PREFIXES: [&str; 20] = [
@@ -420,10 +437,18 @@ pub(super) fn resolved_or_nothing(candidate: &str, cwd: Option<&Path>) -> Option
 
 /// Sanitize a tokenized path candidate once, before any filesystem call: empty or NUL-bearing
 /// tokens are not paths; `~` expands to the user's home. On Windows, the runner's Git Bash `sh`
-/// reads `/c/Users/x` as `C:/Users/x`, so the guard does too.
+/// reads `/c/Users/x` as `C:/Users/x` and `/tmp` as the user's temporary directory, so the guard
+/// does too.
 pub(super) fn expand_candidate_path(candidate: &str) -> Option<PathBuf> {
     if candidate.is_empty() || candidate.contains('\0') {
         return None;
+    }
+    #[cfg(windows)]
+    if let Some(rest) = candidate
+        .strip_prefix("/tmp")
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+    {
+        return Some(std::env::temp_dir().join(rest.trim_start_matches('/')));
     }
     #[cfg(windows)]
     if let Some((drive, rest)) = candidate
@@ -464,7 +489,7 @@ fn references_at(segment: &[String], index: usize, cwd: Option<&Path>) -> Option
                 at += 1;
                 break;
             }
-            if SHELL_COMMAND_FLAGS.contains(&argument.as_str()) {
+            if is_shell_command_flag(argument) {
                 break;
             }
             if SHELL_OPTIONS_WITH_VALUES.contains(&argument.as_str()) {
@@ -477,7 +502,7 @@ fn references_at(segment: &[String], index: usize, cwd: Option<&Path>) -> Option
         }
         let script = arguments
             .get(at)
-            .filter(|argument| !SHELL_COMMAND_FLAGS.contains(&argument.as_str()))?;
+            .filter(|argument| !is_shell_command_flag(argument))?;
         return Some((resolved_or_nothing(script, cwd)?, true));
     }
     // A bare "/" is a division operator in Python sources, not an executable.
@@ -508,7 +533,8 @@ pub(super) fn referenced_scripts(command: &str, cwd: Option<&Path>) -> Vec<(Path
     references
 }
 
-/// Code passed through `sh|bash|… -c` (and `su -c` / `env -S`), for a recursive scan.
+/// Code passed through `sh|bash|… -c` (and `su -c` / `env -S`, `powershell -Command`, `cmd /c`),
+/// for a recursive scan.
 pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
     let mut payloads = Vec::new();
     for segment in command_segments(command) {
@@ -529,13 +555,27 @@ pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
         let Some(index) = executed_command_index(&segment) else {
             continue;
         };
-        if !SHELL_EXECUTABLES.contains(&executable_name(&segment[index])) {
+        let arguments = &segment[index + 1..];
+        let name = executable_name(&segment[index]).to_lowercase();
+        // String runners take the rest of the line as one command.
+        let runner_flags: &[&str] = match name.strip_suffix(".exe").unwrap_or(&name) {
+            "powershell" | "pwsh" => &["-c", "-command"],
+            "cmd" => &["/c", "/k"],
+            _ => &[],
+        };
+        if let Some(at) = arguments
+            .iter()
+            .position(|argument| runner_flags.contains(&argument.to_lowercase().as_str()))
+        {
+            payloads.push(arguments[at + 1..].join(" "));
             continue;
         }
-        let arguments = &segment[index + 1..];
+        if !SHELL_EXECUTABLES.contains(&name.as_str()) {
+            continue;
+        }
         if let Some(at) = arguments[..arguments.len().saturating_sub(1)]
             .iter()
-            .position(|argument| SHELL_COMMAND_FLAGS.contains(&argument.as_str()))
+            .position(|argument| is_shell_command_flag(argument))
         {
             payloads.push(arguments[at + 1].clone());
         }

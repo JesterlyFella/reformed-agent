@@ -19,19 +19,22 @@ mod kill;
 mod shell;
 mod walk;
 
-use kill::contains_gateway_image_kill;
+use kill::{contains_gateway_image_kill, GATEWAY_IMAGES};
 use shell::{
     command_segments, command_token_index, contains_launchctl_submit_command, executable_name,
-    expand_candidate_path, physical_lines, shlex_tokens, split_segments,
+    executed_command_index, expand_candidate_path, physical_lines, shlex_tokens, split_segments,
 };
-use walk::{on_cloud_path, read_script, Budget, Limits, ScriptRead, Walk, DEFAULT_LIMITS};
+use walk::{
+    is_device_path, on_cloud_path, read_script, Budget, Limits, ScriptRead, Walk, DEFAULT_LIMITS,
+};
 
 /// The gateway's service labels and unit names: upstream's `hermes-gateway` / `ai.hermes.gateway`,
 /// and this fork's launchd labels.
 const GATEWAY_LABEL: &str = r"\b(?:hermes[.\-]?gateway|reformed[.\-]?gateway|reformed_agent\.gateway|hermes_agent_ultra\.gateway)";
 
-/// Option tokens, each with an optional non-option value (`--profile w`).
-const CLI_OPTIONS: &str = r"(?:\s+-\S+(?:\s+[^\s-]\S*)?)*";
+/// Option tokens, each with an optional non-option value (`--profile w`). A value opening a quote
+/// is left to the tokenized pass, which reads a quoted phrase as one argument.
+const CLI_OPTIONS: &str = r#"(?:\s+-\S+(?:\s+[^\s\-"']\S*)?)*"#;
 
 /// Command shapes that stop or restart the gateway. `start` is left out of the CLI branch: starting
 /// from inside a gateway is harmless. The CLI name must sit in command position, not inside a path
@@ -89,7 +92,8 @@ const BLOCKED_MESSAGE: &str = "Blocked: cron job contains a gateway lifecycle co
 const CLOUD_SCRIPT_MESSAGE: &str = "Blocked: the cron script lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage). Opening an evicted FileProvider placeholder can hang the guard's preflight scan indefinitely, so it is refused without being read. Move the script to a local, non-cloud path (e.g. ~/.reformed-agent/scripts/) and recreate the job.";
 
 /// Whether `text` holds a gateway lifecycle command: the raw-text pattern, the same pattern on each
-/// shell-tokenized segment (quotes and escapes resolved, so `kick"start"` is `kickstart`), with
+/// shell-tokenized segment (quotes and escapes resolved, so `kick"start"` is `kickstart`; the
+/// executed command read by its file name, so `/usr/local/bin/reformed` is `reformed`), with
 /// argv-list punctuation stripped, the order-independent `launchctl` pass and killers aimed at the
 /// gateway's own image.
 fn contains_gateway_lifecycle_command(text: &str) -> bool {
@@ -97,11 +101,28 @@ fn contains_gateway_lifecycle_command(text: &str) -> bool {
     if LIFECYCLE_PATTERN.is_match(&normalized) {
         return true;
     }
-    let tokenized = command_segments(&normalized).into_iter().any(|segment| {
-        let joined = segment.join(" ");
-        let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
-        LIFECYCLE_PATTERN.is_match(&joined) || LIFECYCLE_PATTERN.is_match(&stripped)
-    });
+    let tokenized = command_segments(&normalized)
+        .into_iter()
+        .any(|mut segment| {
+            if let Some(index) = executed_command_index(&segment) {
+                let name = segment[index]
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or_default();
+                let stem = name.split('.').next().unwrap_or_default().to_lowercase();
+                if GATEWAY_IMAGES.contains(&stem.as_str()) {
+                    segment[index] = name.to_string();
+                }
+            }
+            // A quoted phrase is one argument: its words must not read as separate tokens.
+            let joined = segment
+                .iter()
+                .map(|token| token.replace(char::is_whitespace, "_"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
+            LIFECYCLE_PATTERN.is_match(&joined) || LIFECYCLE_PATTERN.is_match(&stripped)
+        });
     tokenized
         || (LAUNCHCTL_LIFECYCLE_VERBS.is_match(&normalized)
             && GATEWAY_LABEL_PATTERN.is_match(&normalized))
@@ -165,9 +186,10 @@ fn direct_scan(command: &str) -> bool {
 fn scan_gateway_lifecycle(
     command: &str,
     cwd: Option<&Path>,
+    home: &Path,
     limits: Limits,
 ) -> (bool, Option<String>) {
-    let mut walk = Walk::new(Budget::new(limits));
+    let mut walk = Walk::new(Budget::new(limits), home);
     let unsafe_command = walk.scan(command, cwd, 0, true, false, false);
     (
         unsafe_command,
@@ -202,9 +224,10 @@ fn check_gateway_lifecycle(
     let mut cwd = workdir.map(PathBuf::from);
     if let Some(script) = script.map(str::trim).filter(|script| !script.is_empty()) {
         // Relative script paths live under `<home>/scripts/`, where the runner looks for them.
+        // A device path is never probed: `exists` would open it.
         let path = expand_candidate_path(script)
             .map(|path| home.join("scripts").join(path))
-            .filter(|path| path.exists());
+            .filter(|path| is_device_path(path) || path.exists());
         let text = match path {
             Some(path) => {
                 if on_cloud_path(&path) {
@@ -212,10 +235,10 @@ fn check_gateway_lifecycle(
                 }
                 python_script = path.extension().is_some_and(|ext| ext == "py");
                 cwd = path.parent().map(Path::to_path_buf);
-                match read_script(&path, walk::MAX_REFERENCED_SCRIPT_BYTES) {
+                match read_script(&path, walk::MAX_REFERENCED_SCRIPT_BYTES, home) {
                     ScriptRead::Text(text) => text,
                     ScriptRead::Nothing => String::new(),
-                    ScriptRead::Unsafe(reason) => {
+                    ScriptRead::Unsafe(reason) | ScriptRead::Stalled(reason) => {
                         refusal = Some(reason);
                         String::new()
                     }
@@ -241,7 +264,8 @@ fn check_gateway_lifecycle(
         refusal = budget.refusal;
         unsafe_job
     } else {
-        let (unsafe_job, walk_refusal) = scan_gateway_lifecycle(&combined, cwd.as_deref(), limits);
+        let (unsafe_job, walk_refusal) =
+            scan_gateway_lifecycle(&combined, cwd.as_deref(), home, limits);
         refusal = walk_refusal;
         unsafe_job
     };

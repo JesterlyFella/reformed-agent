@@ -10,7 +10,9 @@ use std::time::Duration;
 use regex::Regex;
 
 use super::direct_scan;
-use super::shell::{executable_name, referenced_scripts, shell_command_payloads};
+use super::shell::{
+    executable_name, referenced_scripts, shell_command_payloads, substitution_bodies,
+};
 
 /// Per-file read cap, and the whole walk's byte budget.
 pub(super) const MAX_REFERENCED_SCRIPT_BYTES: usize = 1024 * 1024;
@@ -35,13 +37,15 @@ pub(super) const DEFAULT_LIMITS: Limits = Limits {
 pub(super) const REASON_SIZE: &str = "is larger than the scan can read (1 MiB per script, less when the command's scan budget is nearly spent)";
 pub(super) const REASON_SPECIAL: &str = "is not a regular file (a device, FIFO or socket)";
 pub(super) const REASON_CLOUD: &str = "lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage) that the guard refuses to open";
-pub(super) const REASON_SQLITE: &str = "is a SQLite database open in this gateway process";
+pub(super) const REASON_SQLITE: &str =
+    "is a SQLite database in the gateway's home, which this process may hold open";
 
 /// How long one referenced-script read may take; a read that does not finish fails closed.
 pub(super) const READ_TIME_LIMIT: Duration = Duration::from_secs(5);
 
-/// Database suffixes and the sidecars SQLite keeps beside them. Opening and closing one of these
-/// in-process would drop this process's POSIX locks on a live database, so it is refused unread.
+/// Database suffixes and the sidecars SQLite keeps beside them. Opening and closing one of the
+/// gateway's own in-process would drop this process's POSIX locks on a live database, so an existing
+/// one under the gateway's home is refused unread.
 const SQLITE_SUFFIXES: [&str; 4] = ["db", "db3", "sqlite", "sqlite3"];
 const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
@@ -178,6 +182,8 @@ pub(super) enum ScriptRead {
     Text(String),
     Nothing,
     Unsafe(String),
+    /// The read did not finish in time; its thread is left behind.
+    Stalled(String),
 }
 
 fn cloud_parts(path: &Path) -> bool {
@@ -216,17 +222,21 @@ fn has_binary_magic(data: &[u8]) -> bool {
     !data.starts_with(b"#!") && BINARY_MAGICS.iter().any(|magic| data.starts_with(magic))
 }
 
-/// A Windows device-namespace path (`\\.\pipe\x`, `//./pipe/x`, `\\?\` without a drive): a
-/// pipe or device the file APIs report as a file, whose open can wait or connect to a server.
-fn is_device_path(path: &Path) -> bool {
+/// A Windows device-namespace path (`\\.\pipe\x`, `//./pipe/x`, `\\?\` without a drive or
+/// `UNC\`): a pipe or device the file APIs report as a file, whose open can wait or connect to a
+/// server. Verbatim drive and network-share paths are ordinary files.
+pub(super) fn is_device_path(path: &Path) -> bool {
     let text = path.to_string_lossy().replace('/', "\\");
     text.starts_with(r"\\.\")
-        || text
-            .strip_prefix(r"\\?\")
-            .is_some_and(|rest| rest.as_bytes().get(1) != Some(&b':'))
+        || text.strip_prefix(r"\\?\").is_some_and(|rest| {
+            rest.as_bytes().get(1) != Some(&b':')
+                && !rest
+                    .get(..4)
+                    .is_some_and(|share| share.eq_ignore_ascii_case(r"UNC\"))
+        })
 }
 
-/// A SQLite database or sidecar, by name: telling by content would mean opening it.
+/// A SQLite database or sidecar, by name.
 fn is_sqlite_path(path: &Path) -> bool {
     let name = path
         .file_name()
@@ -241,16 +251,25 @@ fn is_sqlite_path(path: &Path) -> bool {
         .is_some_and(|ext| SQLITE_SUFFIXES.iter().any(|suffix| ext == *suffix))
 }
 
+/// An existing SQLite file under `home` (by name, here or after resolving links), which the
+/// gateway may hold open. Anywhere else, or missing, it is read like any file.
+fn is_home_sqlite(path: &Path, home: &Path) -> bool {
+    let resolved = resolve_lenient(path);
+    (is_sqlite_path(path) || is_sqlite_path(&resolved))
+        && (path.starts_with(home) || resolved.starts_with(resolve_lenient(home)))
+        && resolved.is_file()
+}
+
 /// Read `path` for scanning, at most `limit` bytes, within [`READ_TIME_LIMIT`]. Device paths and
-/// SQLite files (by name, here or after resolving links) are refused without being opened.
-/// Missing or unreadable paths, directories and compiled binaries are nothing to scan; special
-/// files, oversized files and reads that do not finish in time are refused with a reason. NUL
-/// bytes are dropped (a shell runs a text script past them). Callers refuse cloud paths first.
-pub(super) fn read_script(path: &Path, limit: usize) -> ScriptRead {
+/// SQLite files under `home` are refused without being opened. Missing or unreadable paths,
+/// directories and compiled binaries are nothing to scan; special files and oversized files are
+/// refused with a reason, and a read that does not finish in time stalls. NUL bytes are dropped
+/// (a shell runs a text script past them). Callers refuse cloud paths first.
+pub(super) fn read_script(path: &Path, limit: usize, home: &Path) -> ScriptRead {
     if is_device_path(path) {
         return unsafe_read(path, REASON_SPECIAL);
     }
-    if is_sqlite_path(path) || is_sqlite_path(&resolve_lenient(path)) {
+    if is_home_sqlite(path, home) {
         return unsafe_read(path, REASON_SQLITE);
     }
     let owned = path.to_path_buf();
@@ -272,10 +291,10 @@ pub(super) fn read_within(
     std::thread::spawn(move || sender.send(read()));
     receiver.recv_timeout(time_limit).unwrap_or_else(|_| {
         let limit = READ_TIME_LIMIT.as_secs();
-        unsafe_read(
-            path,
-            &format!("could not be read within the {limit} s scan time limit"),
-        )
+        ScriptRead::Stalled(format!(
+            "`{}` could not be read within the {limit} s scan time limit",
+            path.display()
+        ))
     })
 }
 
@@ -364,7 +383,7 @@ fn is_executable(_path: &Path) -> bool {
     false
 }
 
-enum Candidate {
+pub(super) enum Candidate {
     Text(String),
     Skip,
     Stop(bool),
@@ -374,13 +393,16 @@ enum Candidate {
 pub(super) struct Walk {
     pub(super) budget: Budget,
     visited: HashMap<PathBuf, u8>,
+    /// The gateway's home, where its SQLite files live.
+    home: PathBuf,
 }
 
 impl Walk {
-    pub(super) fn new(budget: Budget) -> Self {
+    pub(super) fn new(budget: Budget, home: &Path) -> Self {
         Self {
             budget,
             visited: HashMap::new(),
+            home: home.to_path_buf(),
         }
     }
 
@@ -408,6 +430,15 @@ impl Walk {
         for payload in shell_command_payloads(command) {
             if self.scan(&payload, cwd, depth + 1, executed, false, false) {
                 return true;
+            }
+        }
+        // Substitution bodies run too, but prose quotes code in backticks: only a lifecycle
+        // command found there counts, never an unscannable file.
+        if !soft_refs {
+            for body in substitution_bodies(command) {
+                if self.scan(body, cwd, depth + 1, false, false, false) {
+                    return true;
+                }
             }
         }
         let refs_executed = executed && !soft_refs;
@@ -481,8 +512,15 @@ impl Walk {
             return Candidate::Stop(executed && self.budget.exhausted("paths", depth));
         }
         let limit = MAX_REFERENCED_SCRIPT_BYTES.min(self.budget.bytes_remaining);
-        match read_script(path, limit) {
+        let read = read_script(path, limit, &self.home);
+        self.candidate(read, executed)
+    }
+
+    /// A stalled read ends the walk even for a mention: each leaves a thread behind.
+    pub(super) fn candidate(&mut self, read: ScriptRead, executed: bool) -> Candidate {
+        match read {
             ScriptRead::Text(text) if !text.is_empty() => Candidate::Text(text),
+            ScriptRead::Stalled(reason) => Candidate::Stop(self.budget.refuse(reason)),
             ScriptRead::Unsafe(reason) if executed => Candidate::Stop(self.budget.refuse(reason)),
             _ => Candidate::Skip,
         }

@@ -12,7 +12,8 @@ use super::walk::{Limits, DEFAULT_LIMITS};
 use super::*;
 
 fn scan(command: &str) -> (bool, Option<String>) {
-    scan_gateway_lifecycle(command, None, DEFAULT_LIMITS)
+    let home = Path::new("/nonexistent-reformed-home");
+    scan_gateway_lifecycle(command, None, home, DEFAULT_LIMITS)
 }
 
 fn words(items: &[&str]) -> Vec<String> {
@@ -94,6 +95,12 @@ fn cli_options_on_either_side_of_gateway_keep_the_command() {
         "hermes -p w -v gateway -- uninstall",
         "hermes-agent-ultra gateway stop",
         "echo x; hermes-agent-ultra.exe --profile w gateway restart",
+        "reformed --profile \"w\" gateway stop",
+        // The executable is read by its file name.
+        "/usr/local/bin/reformed gateway restart",
+        "sudo /opt/hermes/bin/hermes gateway stop",
+        "C:/tools/reformed.exe gateway restart",
+        "\"C:\\Program Files\\Reformed\\reformed.exe\" gateway stop",
     ] {
         assert_eq!(scan(command), (true, None), "{command}");
     }
@@ -102,6 +109,10 @@ fn cli_options_on_either_side_of_gateway_keep_the_command() {
         "reformed gateway --all status",
         "reformed -v gateway",
         "cat /opt/hermes-agent-ultra gateway stop.md",
+        "cat /usr/local/bin/reformed gateway restart",
+        "/usr/local/bin/reformed gateway status",
+        // Upstream reads a quoted phrase as one argument, not as the subcommand.
+        "reformed -z \"check gateway stop\"",
     ] {
         assert_eq!(scan(command), (false, None), "{command}");
     }
@@ -129,6 +140,15 @@ fn killers_aimed_at_the_gateway_image_are_blocked() {
         "taskkill /FI \"IMAGENAME eq hermes.exe\"",
         "taskkill /IM herm*",
         "subprocess.run([\"pkill\", \"reformed\"])",
+        // Payloads of string runners and option clusters, and substitutions, are commands.
+        "bash -lc \"killall reformed\"",
+        "sh -ec 'pkill reformed'",
+        "kill `pgrep reformed`",
+        "kill \"$(pgrep reformed)\"",
+        "powershell -c \"Stop-Process -Name reformed\"",
+        "pwsh.exe -NoProfile -Command \"Stop-Process -Name hermes\"",
+        "cmd /c \"taskkill /F /IM reformed.exe\"",
+        "CMD.EXE /K \"taskkill /IM hermes.exe\"",
     ] {
         assert_eq!(scan(command), (true, None), "{command}");
     }
@@ -147,6 +167,11 @@ fn killers_aimed_at_the_gateway_image_are_blocked() {
         "Stop-Process -Name",
         "pgrep reformed",
         "pidof reformed",
+        "bash -lc \"killall chrome\"",
+        "powershell -c \"Get-Date\"",
+        "powershell -NoProfile",
+        "cmd /c \"dir\"",
+        "echo \"$(pgrep reformed)\"",
     ] {
         assert_eq!(scan(command), (false, None), "{command}");
     }
@@ -254,12 +279,18 @@ fn referenced_scripts_and_payloads_follow_what_a_segment_runs() {
         "/",
         "FOO=1",
         "source 'a\0b'",
+        "bash -lc 'echo'",
+        "bash --command 'echo'",
     ] {
         assert!(refs(line).is_empty(), "{line}");
     }
     assert_eq!(
         shell_command_payloads("env -S 'bash ./x.sh'; env --split-string=y; su -c 'id' root; bash -c 'echo hi'; sudo; FOO=1; ls -c x; env -S"),
         ["bash ./x.sh", "y", "id", "echo hi"]
+    );
+    assert_eq!(
+        shell_command_payloads("bash -lc 'a b'; sh -euxc c; bash --norc d; pwsh -File x.ps1; powershell -NoProfile -COMMAND Get-Date -Format o; cmd.exe /C dir /b; cmd /k"),
+        ["a b", "c", "Get-Date -Format o", "dir /b", ""]
     );
 }
 
@@ -296,6 +327,21 @@ fn msys_drive_paths_name_the_windows_drive() {
     let text = posix(&restart);
     let msys = format!("/{}{}", text[..1].to_ascii_lowercase(), &text[2..]);
     assert_eq!(scan(&format!("bash {msys}")), (true, None), "{msys}");
+}
+
+#[cfg(windows)]
+#[test]
+fn git_bash_tmp_names_the_user_temporary_directory() {
+    let temp = std::env::temp_dir();
+    assert_eq!(expand_candidate_path("/tmp/x.sh"), Some(temp.join("x.sh")));
+    assert_eq!(expand_candidate_path("/tmp"), Some(temp.join("")));
+    assert_eq!(expand_candidate_path("/tmpx"), Some(PathBuf::from("/tmpx")));
+    // `tempdir` lives in the same directory Git Bash mounts at `/tmp`.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("restart.sh"), "reformed gateway restart\n").unwrap();
+    let name = dir.path().file_name().unwrap().to_string_lossy();
+    let command = format!("bash /tmp/{name}/restart.sh");
+    assert_eq!(scan(&command), (true, None), "{command}");
 }
 
 #[test]
@@ -424,6 +470,9 @@ fn unscannable_job_scripts_are_refused_with_the_reason() {
 
     let db = check("", Some("cron_jobs.db"), None, home).unwrap_err();
     assert!(db.contains(super::walk::REASON_SQLITE), "{db}");
+    // A device path is refused before anything probes it.
+    let pipe = check("", Some("//./pipe/reformed-test"), None, home).unwrap_err();
+    assert!(pipe.contains(super::walk::REASON_SPECIAL), "{pipe}");
     let refused = check("", Some("big.sh"), None, home).unwrap_err();
     assert!(
         refused.starts_with("Blocked: the lifecycle guard could not scan this cron job"),
@@ -442,5 +491,38 @@ fn unscannable_job_scripts_are_refused_with_the_reason() {
     assert!(
         refused.contains("the scan budget was exhausted (text at depth 0)"),
         "{refused}"
+    );
+}
+
+#[test]
+fn database_paths_refuse_only_an_existing_file_in_the_home() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let state = home.path().join("state.db");
+    fs::write(&state, "SQLite format 3\0").unwrap();
+    let data = elsewhere.path().join("data.db");
+    fs::write(&data, "SQLite format 3\0").unwrap();
+    let home = home.path();
+    for prompt in [
+        "Summarise the table (/tmp/missing.db) each morning".to_string(),
+        "/x/data.db is the database".to_string(),
+        "DBS=(/x/a.db)".to_string(),
+        "cat > x.py <<'EOF'\nconn = sqlite3.connect('/x/a.db')\nEOF\npython3 x.py".to_string(),
+        format!("{} is the database", posix(&data)),
+        format!("Summarise {}", posix(&state)),
+    ] {
+        assert_eq!(check(&prompt, None, None, home), Ok(()), "{prompt}");
+    }
+    let refused = check(
+        &format!("{} is the database", posix(&state)),
+        None,
+        None,
+        home,
+    );
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|r| r.contains(super::walk::REASON_SQLITE)),
+        "{refused:?}"
     );
 }

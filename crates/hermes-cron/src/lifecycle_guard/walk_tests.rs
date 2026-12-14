@@ -6,12 +6,17 @@ use std::path::{Path, PathBuf};
 
 use super::scan_gateway_lifecycle;
 use super::walk::{
-    interpreter_is_shell, read_script, read_within, soft_target_is_shell, Budget, Limits,
-    ScriptRead, DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD, REASON_SIZE,
-    REASON_SPECIAL, REASON_SQLITE,
+    interpreter_is_shell, is_device_path, read_script, read_within, soft_target_is_shell, Budget,
+    Candidate, Limits, ScriptRead, Walk, DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD,
+    REASON_SIZE, REASON_SPECIAL, REASON_SQLITE,
 };
 
 const PYTHON: &str = "#!/usr/bin/env python3";
+
+/// A gateway home no test file lives under.
+fn no_home() -> &'static Path {
+    Path::new("/nonexistent-reformed-home")
+}
 
 /// A path with forward slashes, which the POSIX tokenizer reads the same on every platform.
 fn posix(path: &Path) -> String {
@@ -19,15 +24,15 @@ fn posix(path: &Path) -> String {
 }
 
 fn scan(command: &str) -> (bool, Option<String>) {
-    scan_gateway_lifecycle(command, None, DEFAULT_LIMITS)
+    scan_gateway_lifecycle(command, None, no_home(), DEFAULT_LIMITS)
 }
 
 fn scan_in(command: &str, cwd: &Path) -> (bool, Option<String>) {
-    scan_gateway_lifecycle(command, Some(cwd), DEFAULT_LIMITS)
+    scan_gateway_lifecycle(command, Some(cwd), no_home(), DEFAULT_LIMITS)
 }
 
 fn scan_limited(command: &str, cwd: &Path, limits: Limits) -> bool {
-    scan_gateway_lifecycle(command, Some(cwd), limits).0
+    scan_gateway_lifecycle(command, Some(cwd), no_home(), limits).0
 }
 
 fn refused(result: (bool, Option<String>)) -> bool {
@@ -308,16 +313,22 @@ fn reads_skip_binaries_directories_and_missing_files_and_drop_nuls() {
     let dir = tempfile::tempdir().unwrap();
     let elf = dir.path().join("tool");
     fs::write(&elf, b"\x7fELF\x02\x01hermes gateway restart").unwrap();
-    assert!(matches!(read_script(&elf, 1024), ScriptRead::Nothing));
-    assert!(matches!(read_script(dir.path(), 1024), ScriptRead::Nothing));
     assert!(matches!(
-        read_script(&dir.path().join("missing"), 1024),
+        read_script(&elf, 1024, no_home()),
+        ScriptRead::Nothing
+    ));
+    assert!(matches!(
+        read_script(dir.path(), 1024, no_home()),
+        ScriptRead::Nothing
+    ));
+    assert!(matches!(
+        read_script(&dir.path().join("missing"), 1024, no_home()),
         ScriptRead::Nothing
     ));
     let nul = dir.path().join("nul.sh");
     fs::write(&nul, b"#!/bin/sh\necho a\0b\n").unwrap();
     assert!(
-        matches!(read_script(&nul, 1024), ScriptRead::Text(text) if text == "#!/bin/sh\necho ab\n")
+        matches!(read_script(&nul, 1024, no_home()), ScriptRead::Text(text) if text == "#!/bin/sh\necho ab\n")
     );
     assert_eq!(
         scan_in("./tool; ./missing.sh; bash .", dir.path()),
@@ -398,6 +409,7 @@ fn unique_paths_spend_the_path_budget_once() {
     let (blocked, refusal) = scan_gateway_lifecycle(
         "bash s0.sh && bash s1.sh && bash s2.sh",
         Some(dir.path()),
+        no_home(),
         paths,
     );
     assert!(blocked && refusal.is_some_and(|r| r.contains("paths at depth 0")));
@@ -472,10 +484,11 @@ fn the_default_budget_admits_a_wide_benign_wrapper_graph() {
 }
 
 #[test]
-fn sqlite_files_and_device_paths_are_refused_without_being_read() {
-    let dir = tempfile::tempdir().unwrap();
-    let db = script(dir.path().join("cron_jobs.db"), "echo hi\n", None);
-    let wal = script(dir.path().join("State.SQLITE3-wal"), "echo hi\n", None);
+fn sqlite_files_in_the_home_and_device_paths_are_refused_without_being_read() {
+    let (home, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, elsewhere) = (home.path(), elsewhere.path());
+    let db = script(home.join("cron_jobs.db"), "echo hi\n", None);
+    let wal = script(home.join("State.SQLITE3-wal"), "echo hi\n", None);
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut run = vec![
         format!("bash {}", posix(&db)),
@@ -483,11 +496,12 @@ fn sqlite_files_and_device_paths_are_refused_without_being_read() {
     ];
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(&db, dir.path().join("run.sh")).unwrap();
-        run.push(format!("bash {}", posix(&dir.path().join("run.sh"))));
+        let link = elsewhere.join("run.sh");
+        std::os::unix::fs::symlink(&db, &link).unwrap();
+        run.push(format!("bash {}", posix(&link)));
     }
     for command in run {
-        let (blocked, refusal) = scan(&command);
+        let (blocked, refusal) = scan_gateway_lifecycle(&command, None, home, DEFAULT_LIMITS);
         assert!(
             blocked
                 && refusal
@@ -496,16 +510,35 @@ fn sqlite_files_and_device_paths_are_refused_without_being_read() {
             "{command}: {refusal:?}"
         );
     }
+    // Outside the home, a database is read like any file; a missing one is nothing to scan.
+    let data = script(elsewhere.join("data.db"), "echo hi\n", None);
+    assert_eq!(
+        scan_gateway_lifecycle(
+            &format!("bash {}", posix(&data)),
+            None,
+            home,
+            DEFAULT_LIMITS
+        ),
+        (false, None)
+    );
+    let missing = home.join("gone.db");
+    assert_eq!(
+        scan_gateway_lifecycle(&posix(&missing), None, home, DEFAULT_LIMITS),
+        (false, None)
+    );
     // A database a script only names is not run, so it is skipped rather than refused.
     let names = script(
-        dir.path().join("names.py"),
+        home.join("names.py"),
         &format!("open('{}')\n", posix(&db)),
         Some(PYTHON),
     );
-    assert_eq!(scan(&posix(&names)), (false, None));
+    assert_eq!(
+        scan_gateway_lifecycle(&posix(&names), None, home, DEFAULT_LIMITS),
+        (false, None)
+    );
     for pipe in ["//./pipe/reformed-test", r"\\.\pipe\x", r"\\?\pipe\x"] {
         assert!(
-            matches!(read_script(Path::new(pipe), 1024), ScriptRead::Unsafe(r) if r.contains(REASON_SPECIAL)),
+            matches!(read_script(Path::new(pipe), 1024, no_home()), ScriptRead::Unsafe(r) if r.contains(REASON_SPECIAL)),
             "{pipe}"
         );
     }
@@ -513,8 +546,68 @@ fn sqlite_files_and_device_paths_are_refused_without_being_read() {
     assert!(blocked && refusal.is_some_and(|r| r.contains(REASON_SPECIAL)));
     // A verbatim drive path is an ordinary file path.
     assert!(matches!(
-        read_script(Path::new(r"\\?\C:\missing\x.sh"), 1024),
+        read_script(Path::new(r"\\?\C:\missing\x.sh"), 1024, no_home()),
         ScriptRead::Nothing
+    ));
+}
+
+#[test]
+fn verbatim_drive_and_network_share_paths_are_not_devices() {
+    for path in [
+        r"\\?\UNC\server\share\run.sh",
+        "//?/unc/server/share",
+        r"\\?\C:\x",
+    ] {
+        assert!(!is_device_path(Path::new(path)), "{path}");
+    }
+    for path in [
+        r"\\.\pipe\x",
+        "//./pipe/x",
+        r"\\?\pipe\x",
+        r"\\?\GLOBALROOT\Device\x",
+        r"\\?\UN",
+    ] {
+        assert!(is_device_path(Path::new(path)), "{path}");
+    }
+    // A job whose workdir is a canonical network share runs its scripts from there.
+    #[cfg(unix)]
+    assert_eq!(
+        scan_in("bash run.sh", Path::new(r"\\?\UNC\server\share\job")),
+        (false, None)
+    );
+}
+
+#[test]
+fn substitution_bodies_count_only_for_a_lifecycle_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    script(cwd.join("restart.sh"), "reformed gateway restart\n", None);
+    oversized(cwd.join("big.jsonl"));
+    for command in ["x=\"$(bash ./restart.sh)\"", "echo \"`./restart.sh`\""] {
+        assert_eq!(scan_in(command, cwd), (true, None), "{command}");
+    }
+    for command in [
+        "Check `./big.jsonl` for errors each morning",
+        "echo \"$(cat ./big.jsonl)\" \"$(./big.jsonl)\"",
+        "echo `pgrep reformed`",
+    ] {
+        assert_eq!(scan_in(command, cwd), (false, None), "{command}");
+    }
+}
+
+#[test]
+fn a_stalled_read_ends_the_walk_even_for_a_mention() {
+    let mut walk = Walk::new(Budget::new(DEFAULT_LIMITS), no_home());
+    let stalled = ScriptRead::Stalled("`x.sh` stalled".into());
+    assert!(matches!(
+        walk.candidate(stalled, false),
+        Candidate::Stop(true)
+    ));
+    assert_eq!(walk.budget.refusal.as_deref(), Some("`x.sh` stalled"));
+    let unsafe_mention = ScriptRead::Unsafe("`y.sh` too big".into());
+    assert!(matches!(
+        walk.candidate(unsafe_mention, false),
+        Candidate::Skip
     ));
 }
 
@@ -531,7 +624,7 @@ fn a_read_that_does_not_finish_in_time_fails_closed() {
     );
     assert!(matches!(
         slow,
-        ScriptRead::Unsafe(reason)
+        ScriptRead::Stalled(reason)
             if reason == "`slow.sh` could not be read within the 5 s scan time limit"
     ));
     drop(hold);
