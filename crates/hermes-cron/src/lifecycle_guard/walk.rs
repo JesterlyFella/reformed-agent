@@ -37,6 +37,7 @@ pub(super) const DEFAULT_LIMITS: Limits = Limits {
 pub(super) const REASON_SIZE: &str = "is larger than the scan can read (1 MiB per script, less when the command's scan budget is nearly spent)";
 pub(super) const REASON_SPECIAL: &str = "is not a regular file (a device, FIFO or socket)";
 pub(super) const REASON_CLOUD: &str = "lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage) that the guard refuses to open";
+#[cfg(unix)]
 pub(super) const REASON_SQLITE: &str =
     "is a SQLite database in the gateway's home, which this process may hold open";
 
@@ -46,13 +47,16 @@ pub(super) const READ_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// Database suffixes and the sidecars SQLite keeps beside them. Opening and closing one of the
 /// gateway's own in-process would drop this process's POSIX locks on a live database, so an existing
 /// one under the gateway's home is refused unread.
+#[cfg(unix)]
 const SQLITE_SUFFIXES: [&str; 4] = ["db", "db3", "sqlite", "sqlite3"];
+#[cfg(unix)]
 const SQLITE_SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// Directory names directly under `Library` that mark a FileProvider-backed subtree.
 const CLOUD_PLACEHOLDER_MARKERS: [&str; 2] = ["Mobile Documents", "CloudStorage"];
 
-const BINARY_MAGICS: [&[u8]; 10] = [
+const BINARY_MAGICS: [&[u8]; 11] = [
+    b"SQLite format 3\0",
     b"\x7fELF",
     b"\xfe\xed\xfa\xce",
     b"\xfe\xed\xfa\xcf",
@@ -237,6 +241,7 @@ pub(super) fn is_device_path(path: &Path) -> bool {
 }
 
 /// A SQLite database or sidecar, by name.
+#[cfg(unix)]
 fn is_sqlite_path(path: &Path) -> bool {
     let name = path
         .file_name()
@@ -253,6 +258,7 @@ fn is_sqlite_path(path: &Path) -> bool {
 
 /// An existing SQLite file under `home` (by name, here or after resolving links), which the
 /// gateway may hold open. Anywhere else, or missing, it is read like any file.
+#[cfg(unix)]
 fn is_home_sqlite(path: &Path, home: &Path) -> bool {
     let resolved = resolve_lenient(path);
     (is_sqlite_path(path) || is_sqlite_path(&resolved))
@@ -260,20 +266,29 @@ fn is_home_sqlite(path: &Path, home: &Path) -> bool {
         && resolved.is_file()
 }
 
-/// Read `path` for scanning, at most `limit` bytes, within [`READ_TIME_LIMIT`]. Device paths and
-/// SQLite files under `home` are refused without being opened. Missing or unreadable paths,
-/// directories and compiled binaries are nothing to scan; special files and oversized files are
-/// refused with a reason, and a read that does not finish in time stalls. NUL bytes are dropped
-/// (a shell runs a text script past them). Callers refuse cloud paths first.
-pub(super) fn read_script(path: &Path, limit: usize, home: &Path) -> ScriptRead {
+/// Read `path` for scanning, at most `limit` bytes, within [`READ_TIME_LIMIT`]. Device paths and,
+/// on Unix, SQLite files under `home` are refused without being opened. Missing or unreadable
+/// paths, directories and compiled binaries (databases included) are nothing to scan; special files
+/// and oversized files are refused with a reason, and a read that does not finish in time stalls.
+/// NUL bytes are dropped (a shell runs a text script past them). Callers refuse cloud paths first.
+pub(super) fn read_script(
+    path: &Path,
+    limit: usize,
+    #[cfg_attr(not(unix), allow(unused_variables))] home: &Path,
+) -> ScriptRead {
     if is_device_path(path) {
         return unsafe_read(path, REASON_SPECIAL);
     }
-    if is_home_sqlite(path, home) {
-        return unsafe_read(path, REASON_SQLITE);
-    }
     let owned = path.to_path_buf();
-    read_within(path, READ_TIME_LIMIT, move || read_file(&owned, limit))
+    #[cfg(unix)]
+    let home = home.to_path_buf();
+    read_within(path, READ_TIME_LIMIT, move || {
+        #[cfg(unix)]
+        if is_home_sqlite(&owned, &home) {
+            return unsafe_read(&owned, REASON_SQLITE);
+        }
+        read_file(&owned, limit)
+    })
 }
 
 fn unsafe_read(path: &Path, reason: &str) -> ScriptRead {
@@ -378,12 +393,18 @@ fn is_executable(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
 }
 
+/// Windows has no exec bit: a run needs an executable or script extension.
 #[cfg(not(unix))]
-fn is_executable(_path: &Path) -> bool {
-    false
+fn is_executable(path: &Path) -> bool {
+    let suffix = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase());
+    suffix.is_some_and(|ext| {
+        ["exe", "com", "bat", "cmd", "ps1", "sh", "bash"].contains(&ext.as_str())
+    })
 }
 
-pub(super) enum Candidate {
+enum Candidate {
     Text(String),
     Skip,
     Stop(bool),
@@ -441,9 +462,11 @@ impl Walk {
                 }
             }
         }
-        let refs_executed = executed && !soft_refs;
         for (script_path, by_shell) in referenced_scripts(command, cwd) {
             let resolved = resolve_lenient(&script_path);
+            // A path run directly that is not executable is prose naming a file: positive
+            // evidence only, never a refusal.
+            let refs_executed = executed && !soft_refs && (by_shell || is_executable(&resolved));
             if on_cloud_path(&script_path) {
                 if refs_executed {
                     let reason = format!("`{}` {REASON_CLOUD}", script_path.display());
@@ -517,7 +540,7 @@ impl Walk {
     }
 
     /// A stalled read ends the walk even for a mention: each leaves a thread behind.
-    pub(super) fn candidate(&mut self, read: ScriptRead, executed: bool) -> Candidate {
+    fn candidate(&mut self, read: ScriptRead, executed: bool) -> Candidate {
         match read {
             ScriptRead::Text(text) if !text.is_empty() => Candidate::Text(text),
             ScriptRead::Stalled(reason) => Candidate::Stop(self.budget.refuse(reason)),
@@ -525,4 +548,21 @@ impl Walk {
             _ => Candidate::Skip,
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_stalled_read_ends_the_walk_even_for_a_mention() {
+    let mut walk = Walk::new(Budget::new(DEFAULT_LIMITS), Path::new("/nonexistent-home"));
+    let stalled = ScriptRead::Stalled("`x.sh` stalled".into());
+    assert!(matches!(
+        walk.candidate(stalled, false),
+        Candidate::Stop(true)
+    ));
+    assert_eq!(walk.budget.refusal.as_deref(), Some("`x.sh` stalled"));
+    let unsafe_mention = ScriptRead::Unsafe("`y.sh` too big".into());
+    assert!(matches!(
+        walk.candidate(unsafe_mention, false),
+        Candidate::Skip
+    ));
 }

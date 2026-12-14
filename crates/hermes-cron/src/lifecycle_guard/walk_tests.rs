@@ -5,10 +5,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::scan_gateway_lifecycle;
+#[cfg(unix)]
+use super::walk::REASON_SQLITE;
 use super::walk::{
     interpreter_is_shell, is_device_path, read_script, read_within, soft_target_is_shell, Budget,
-    Candidate, Limits, ScriptRead, Walk, DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD,
-    REASON_SIZE, REASON_SPECIAL, REASON_SQLITE,
+    Limits, ScriptRead, DEFAULT_LIMITS, MAX_REFERENCED_SCRIPT_BYTES, REASON_CLOUD, REASON_SIZE,
+    REASON_SPECIAL,
 };
 
 const PYTHON: &str = "#!/usr/bin/env python3";
@@ -39,7 +41,8 @@ fn refused(result: (bool, Option<String>)) -> bool {
     result.0 && result.1.is_some()
 }
 
-/// Write an executable script; `shebang` is its first line when given.
+/// Write an executable script (the exec bit on Unix; Windows goes by its extension); `shebang` is
+/// its first line when given.
 fn script(path: PathBuf, body: &str, shebang: Option<&str>) -> PathBuf {
     let text = shebang.map_or_else(|| body.to_string(), |line| format!("{line}\n{body}"));
     fs::write(&path, text).unwrap();
@@ -51,9 +54,9 @@ fn script(path: PathBuf, body: &str, shebang: Option<&str>) -> PathBuf {
     path
 }
 
+/// An executable file the scan cannot read.
 fn oversized(path: PathBuf) -> PathBuf {
-    fs::write(&path, "x".repeat(MAX_REFERENCED_SCRIPT_BYTES + 1)).unwrap();
-    path
+    script(path, &"x".repeat(MAX_REFERENCED_SCRIPT_BYTES + 1), None)
 }
 
 #[test]
@@ -213,13 +216,13 @@ fn heredoc_bodies_are_scanned_as_commands() {
     // Heredoc bodies are not masked here, so a body line that runs an oversized file is checked as
     // a run at once, before any later `bash` of the written script.
     let dir = tempfile::tempdir().unwrap();
-    oversized(dir.path().join("oversize"));
+    oversized(dir.path().join("oversize.sh"));
     script(
         dir.path().join("notes.py"),
         "open(\"./generated.sh\")\n",
         Some(PYTHON),
     );
-    let command = "cat > generated.sh <<'EOF'\n./oversize\nEOF\n./notes.py; bash ./generated.sh";
+    let command = "cat > generated.sh <<'EOF'\n./oversize.sh\nEOF\n./notes.py; bash ./generated.sh";
     assert!(refused(scan_in(command, dir.path())));
 }
 
@@ -237,7 +240,7 @@ fn data_files_interpreter_code_reads_are_not_run_as_shell() {
     assert_eq!(scan_in("./report.py", cwd), (false, None));
 
     // Readable shell helpers the code hands off to keep the run checks.
-    script(cwd.join("helper.sh"), "./large.jsonl\n", None);
+    script(cwd.join("helper.sh"), "bash ./large.jsonl\n", None);
     script(
         cwd.join("call.py"),
         "import os\nos.system(\"./helper.sh\")\n",
@@ -288,10 +291,14 @@ fn unknown_or_env_wrapped_shell_shebangs_stay_shell() {
         "#!/usr/bin/env -S --argv0 node bash",
         "#!",
     ] {
-        let run = script(dir.path().join("run"), &format!("{big}\n"), Some(shebang));
+        let run = script(
+            dir.path().join("run.sh"),
+            &format!("{big}\n"),
+            Some(shebang),
+        );
         assert!(refused(scan(&posix(&run))), "{shebang}");
     }
-    let run = script(dir.path().join("run"), &format!("{big}\n"), None);
+    let run = script(dir.path().join("run.sh"), &format!("{big}\n"), None);
     assert!(refused(scan(&posix(&run))), "no shebang");
     assert!(!interpreter_is_shell("#!/usr/bin/env FOO=1 -i node\n"));
     assert!(!interpreter_is_shell("#!/usr/bin/pypy3.10\n"));
@@ -323,6 +330,12 @@ fn reads_skip_binaries_directories_and_missing_files_and_drop_nuls() {
     ));
     assert!(matches!(
         read_script(&dir.path().join("missing"), 1024, no_home()),
+        ScriptRead::Nothing
+    ));
+    let db = dir.path().join("data.db");
+    fs::write(&db, b"SQLite format 3\0hermes gateway restart").unwrap();
+    assert!(matches!(
+        read_script(&db, 1024, no_home()),
         ScriptRead::Nothing
     ));
     let nul = dir.path().join("nul.sh");
@@ -483,24 +496,20 @@ fn the_default_budget_admits_a_wide_benign_wrapper_graph() {
     assert_eq!(scan(&format!("bash '{}'", posix(&hub_path))), (true, None));
 }
 
+#[cfg(unix)]
 #[test]
-fn sqlite_files_in_the_home_and_device_paths_are_refused_without_being_read() {
+fn sqlite_files_in_the_home_are_refused_without_being_read() {
     let (home, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (home, elsewhere) = (home.path(), elsewhere.path());
     let db = script(home.join("cron_jobs.db"), "echo hi\n", None);
     let wal = script(home.join("State.SQLITE3-wal"), "echo hi\n", None);
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut run = vec![
+    let link = elsewhere.join("run.sh");
+    std::os::unix::fs::symlink(&db, &link).unwrap();
+    for command in [
         format!("bash {}", posix(&db)),
         format!("bash {}", posix(&wal)),
-    ];
-    #[cfg(unix)]
-    {
-        let link = elsewhere.join("run.sh");
-        std::os::unix::fs::symlink(&db, &link).unwrap();
-        run.push(format!("bash {}", posix(&link)));
-    }
-    for command in run {
+        format!("bash {}", posix(&link)),
+    ] {
         let (blocked, refusal) = scan_gateway_lifecycle(&command, None, home, DEFAULT_LIMITS);
         assert!(
             blocked
@@ -536,6 +545,21 @@ fn sqlite_files_in_the_home_and_device_paths_are_refused_without_being_read() {
         scan_gateway_lifecycle(&posix(&names), None, home, DEFAULT_LIMITS),
         (false, None)
     );
+    // Prose naming a database is not a run of it.
+    let state = home.join("state.db");
+    fs::write(&state, "SQLite format 3\0").unwrap();
+    let prose = format!(
+        "Back up the sessions database ({}) each night",
+        posix(&state)
+    );
+    assert_eq!(
+        scan_gateway_lifecycle(&prose, None, home, DEFAULT_LIMITS),
+        (false, None)
+    );
+}
+
+#[test]
+fn device_paths_are_refused_without_being_read() {
     for pipe in ["//./pipe/reformed-test", r"\\.\pipe\x", r"\\?\pipe\x"] {
         assert!(
             matches!(read_script(Path::new(pipe), 1024, no_home()), ScriptRead::Unsafe(r) if r.contains(REASON_SPECIAL)),
@@ -596,22 +620,6 @@ fn substitution_bodies_count_only_for_a_lifecycle_command() {
 }
 
 #[test]
-fn a_stalled_read_ends_the_walk_even_for_a_mention() {
-    let mut walk = Walk::new(Budget::new(DEFAULT_LIMITS), no_home());
-    let stalled = ScriptRead::Stalled("`x.sh` stalled".into());
-    assert!(matches!(
-        walk.candidate(stalled, false),
-        Candidate::Stop(true)
-    ));
-    assert_eq!(walk.budget.refusal.as_deref(), Some("`x.sh` stalled"));
-    let unsafe_mention = ScriptRead::Unsafe("`y.sh` too big".into());
-    assert!(matches!(
-        walk.candidate(unsafe_mention, false),
-        Candidate::Skip
-    ));
-}
-
-#[test]
 fn a_read_that_does_not_finish_in_time_fails_closed() {
     let (hold, gate) = std::sync::mpsc::channel::<()>();
     let slow = read_within(
@@ -628,4 +636,24 @@ fn a_read_that_does_not_finish_in_time_fails_closed() {
             if reason == "`slow.sh` could not be read within the 5 s scan time limit"
     ));
     drop(hold);
+}
+
+#[test]
+fn prose_paths_fail_closed_only_when_executable() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path();
+    for name in ["ledger.db", "app.log"] {
+        fs::write(cwd.join(name), "x".repeat(MAX_REFERENCED_SCRIPT_BYTES + 1)).unwrap();
+    }
+    fs::write(cwd.join("notes.txt"), "reformed gateway restart\n").unwrap();
+    for prompt in [
+        "Summarise spend from the budget database (./ledger.db) weekly",
+        "Summarise the errors (./app.log) each morning",
+    ] {
+        assert_eq!(scan_in(prompt, cwd), (false, None), "{prompt}");
+    }
+    // An executable file is still a run, and any file's lifecycle command still counts.
+    oversized(cwd.join("big.sh"));
+    assert!(refused(scan_in("./big.sh is large", cwd)));
+    assert_eq!(scan_in("./notes.txt holds notes", cwd), (true, None));
 }

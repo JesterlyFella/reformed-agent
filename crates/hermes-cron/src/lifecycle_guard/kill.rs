@@ -8,11 +8,13 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::shell::{command_segments, executable_name, substitution_bodies};
+use super::shell::{
+    command_segments, executable_name, executed_command_index, shlex_tokens, SUBSTITUTION,
+};
 use super::ARGV_LIST_PUNCTUATION;
 
 /// The gateway's binary names, compared without a `.exe` suffix.
-pub(super) const GATEWAY_IMAGES: [&str; 3] = ["reformed", "hermes", "hermes-agent-ultra"];
+const GATEWAY_IMAGES: [&str; 3] = ["reformed", "hermes", "hermes-agent-ultra"];
 const NAME_KILLERS: [&str; 4] = ["pkill", "killall", "taskkill", "stop-process"];
 /// Name-to-PID tools, a kill only when a kill verb is also present (`kill $(pidof reformed)`).
 const NAME_ENUMERATORS: [&str; 3] = ["pgrep", "pidof", "get-process"];
@@ -208,25 +210,45 @@ fn segment_targets_gateway(tokens: &[String], tools: &[&str]) -> bool {
     })
 }
 
+/// A name-derived PID list substituted into a kill command (`kill "$(pgrep reformed)"`). Other
+/// substitution bodies are left to the walk, which scans each as a command.
+fn substitution_feeds_kill(text: &str) -> bool {
+    SUBSTITUTION.captures_iter(text).any(|found| {
+        let start = found.get(0).map_or(0, |whole| whole.start());
+        let command = text[..start].rsplit(['\n', ';', '|', '&']).next();
+        let tokens = shlex_tokens(command.unwrap_or_default().trim_end_matches(['"', ' ']));
+        let kills = tokens.is_ok_and(|tokens| {
+            executed_command_index(&tokens).is_some_and(|at| KILL_VERB.is_match(&tokens[at]))
+        });
+        let body = found
+            .get(1)
+            .or(found.get(2))
+            .map_or("", |body| body.as_str());
+        kills
+            && command_segments(body)
+                .iter()
+                .any(|segment| segment_targets_gateway(segment, &NAME_ENUMERATORS))
+    })
+}
+
 /// A process killer aimed at the gateway's image, or a name-derived PID feed into one
 /// (`pgrep reformed | xargs kill`, `` kill `pgrep reformed` ``, `Get-Process reformed | Stop-Process`).
-/// Command-substitution bodies are segments too. `text` has its line continuations collapsed.
+/// `text` has its line continuations collapsed.
 pub(super) fn contains_gateway_image_kill(text: &str) -> bool {
     let kill_verb = KILL_VERB.is_match(text);
-    let bodies = substitution_bodies(text).flat_map(command_segments);
-    let mut segments = command_segments(text).into_iter().chain(bodies);
-    segments.any(|segment| {
-        let joined = segment.join(" ");
-        let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
-        // Re-split only when list punctuation was present, so a quoted `-f 'reformed cron'`
-        // stays one operand.
-        let resplit =
-            (stripped != joined).then(|| stripped.split_whitespace().map(String::from).collect());
-        std::iter::once(segment)
-            .chain(resplit)
-            .any(|tokens: Vec<String>| {
-                segment_targets_gateway(&tokens, &NAME_KILLERS)
-                    || (kill_verb && segment_targets_gateway(&tokens, &NAME_ENUMERATORS))
-            })
-    })
+    substitution_feeds_kill(text)
+        || command_segments(text).into_iter().any(|segment| {
+            let joined = segment.join(" ");
+            let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
+            // Re-split only when list punctuation was present, so a quoted `-f 'reformed cron'`
+            // stays one operand.
+            let resplit = (stripped != joined)
+                .then(|| stripped.split_whitespace().map(String::from).collect());
+            std::iter::once(segment)
+                .chain(resplit)
+                .any(|tokens: Vec<String>| {
+                    segment_targets_gateway(&tokens, &NAME_KILLERS)
+                        || (kill_verb && segment_targets_gateway(&tokens, &NAME_ENUMERATORS))
+                })
+        })
 }

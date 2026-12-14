@@ -96,11 +96,17 @@ fn cli_options_on_either_side_of_gateway_keep_the_command() {
         "hermes-agent-ultra gateway stop",
         "echo x; hermes-agent-ultra.exe --profile w gateway restart",
         "reformed --profile \"w\" gateway stop",
+        "It's late: reformed --profile \"w\" gateway restart",
+        "eval \"re\"\"formed gateway restart\"",
+        "eval reformed\\ gateway\\ restart",
         // The executable is read by its file name.
         "/usr/local/bin/reformed gateway restart",
         "sudo /opt/hermes/bin/hermes gateway stop",
         "C:/tools/reformed.exe gateway restart",
         "\"C:\\Program Files\\Reformed\\reformed.exe\" gateway stop",
+        // Shell reserved words lead to the command they run.
+        "if ! curl -sf localhost:1/health\nthen /usr/local/bin/reformed gateway restart\nfi",
+        "while sleep 60; do /opt/bin/hermes gateway stop; done",
     ] {
         assert_eq!(scan(command), (true, None), "{command}");
     }
@@ -113,6 +119,7 @@ fn cli_options_on_either_side_of_gateway_keep_the_command() {
         "/usr/local/bin/reformed gateway status",
         // Upstream reads a quoted phrase as one argument, not as the subcommand.
         "reformed -z \"check gateway stop\"",
+        "The docs folder (~/src/reformed gateway restart notes) needs tidying",
     ] {
         assert_eq!(scan(command), (false, None), "{command}");
     }
@@ -149,6 +156,10 @@ fn killers_aimed_at_the_gateway_image_are_blocked() {
         "pwsh.exe -NoProfile -Command \"Stop-Process -Name hermes\"",
         "cmd /c \"taskkill /F /IM reformed.exe\"",
         "CMD.EXE /K \"taskkill /IM hermes.exe\"",
+        "powershell \"Stop-Process -Name reformed\"",
+        "bash -c -- 'pkill reformed'",
+        "eval 'pkill reformed'",
+        "time bash -c 'pkill reformed'",
     ] {
         assert_eq!(scan(command), (true, None), "{command}");
     }
@@ -172,6 +183,7 @@ fn killers_aimed_at_the_gateway_image_are_blocked() {
         "powershell -NoProfile",
         "cmd /c \"dir\"",
         "echo \"$(pgrep reformed)\"",
+        "Every hour, check the gateway is up with `pgrep reformed`. If it is missing, tell me; do not kill or restart anything.",
     ] {
         assert_eq!(scan(command), (false, None), "{command}");
     }
@@ -289,8 +301,8 @@ fn referenced_scripts_and_payloads_follow_what_a_segment_runs() {
         ["bash ./x.sh", "y", "id", "echo hi"]
     );
     assert_eq!(
-        shell_command_payloads("bash -lc 'a b'; sh -euxc c; bash --norc d; pwsh -File x.ps1; powershell -NoProfile -COMMAND Get-Date -Format o; cmd.exe /C dir /b; cmd /k"),
-        ["a b", "c", "Get-Date -Format o", "dir /b", ""]
+        shell_command_payloads("bash -lc 'a b'; sh -euxc c; bash --norc d; bash -c -- e; time bash -c f; eval 'g h'; pwsh -File x.ps1; powershell \"Get-Date -Format o\"; cmd.exe /C dir /b; cmd /k; cmd"),
+        ["a b", "c", "e", "f", "g h", "-File x.ps1", "Get-Date -Format o", "dir /b", ""]
     );
 }
 
@@ -468,8 +480,11 @@ fn unscannable_job_scripts_are_refused_with_the_reason() {
     fs::write(scripts.join("cron_jobs.db"), "SQLite format 3\0").unwrap();
     let home = home.path();
 
-    let db = check("", Some("cron_jobs.db"), None, home).unwrap_err();
-    assert!(db.contains(super::walk::REASON_SQLITE), "{db}");
+    #[cfg(unix)]
+    {
+        let db = check("", Some("cron_jobs.db"), None, home).unwrap_err();
+        assert!(db.contains(super::walk::REASON_SQLITE), "{db}");
+    }
     // A device path is refused before anything probes it.
     let pipe = check("", Some("//./pipe/reformed-test"), None, home).unwrap_err();
     assert!(pipe.contains(super::walk::REASON_SPECIAL), "{pipe}");
@@ -495,7 +510,7 @@ fn unscannable_job_scripts_are_refused_with_the_reason() {
 }
 
 #[test]
-fn database_paths_refuse_only_an_existing_file_in_the_home() {
+fn database_paths_named_in_prose_are_allowed() {
     let home = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let state = home.path().join("state.db");
@@ -510,19 +525,23 @@ fn database_paths_refuse_only_an_existing_file_in_the_home() {
         "cat > x.py <<'EOF'\nconn = sqlite3.connect('/x/a.db')\nEOF\npython3 x.py".to_string(),
         format!("{} is the database", posix(&data)),
         format!("Summarise {}", posix(&state)),
+        format!("{} is the database", posix(&state)),
+        format!(
+            "Back up the sessions database ({}) each night",
+            posix(&state)
+        ),
     ] {
         assert_eq!(check(&prompt, None, None, home), Ok(()), "{prompt}");
     }
-    let refused = check(
-        &format!("{} is the database", posix(&state)),
-        None,
-        None,
-        home,
-    );
-    assert!(
-        refused
-            .as_ref()
-            .is_err_and(|r| r.contains(super::walk::REASON_SQLITE)),
-        "{refused:?}"
-    );
+    // Running a database in the home would open it.
+    #[cfg(unix)]
+    {
+        let refused = check(&format!("bash {}", posix(&state)), None, None, home);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|r| r.contains(super::walk::REASON_SQLITE)),
+            "{refused:?}"
+        );
+    }
 }

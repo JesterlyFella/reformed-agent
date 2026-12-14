@@ -19,7 +19,7 @@ mod kill;
 mod shell;
 mod walk;
 
-use kill::{contains_gateway_image_kill, GATEWAY_IMAGES};
+use kill::contains_gateway_image_kill;
 use shell::{
     command_segments, command_token_index, contains_launchctl_submit_command, executable_name,
     executed_command_index, expand_candidate_path, physical_lines, shlex_tokens, split_segments,
@@ -32,9 +32,22 @@ use walk::{
 /// and this fork's launchd labels.
 const GATEWAY_LABEL: &str = r"\b(?:hermes[.\-]?gateway|reformed[.\-]?gateway|reformed_agent\.gateway|hermes_agent_ultra\.gateway)";
 
-/// Option tokens, each with an optional non-option value (`--profile w`). A value opening a quote
-/// is left to the tokenized pass, which reads a quoted phrase as one argument.
-const CLI_OPTIONS: &str = r#"(?:\s+-\S+(?:\s+[^\s\-"']\S*)?)*"#;
+/// Option tokens, each with an optional non-option value (`--profile w`, `--profile "w"`). A quoted
+/// phrase is one argument, never a value followed by more words.
+const CLI_OPTIONS: &str = r#"(?:\s+-\S+(?:\s+(?:"[^"\s]*"|'[^'\s]*'|[^\s\-"']\S*))?)*"#;
+
+/// The gateway CLI, with the Windows launcher suffixes that are the same command.
+const CLI_NAME: &str = r"(?:hermes-agent-ultra|hermes|reformed)(?:\.(?:exe|cmd|bat|com|ps1))?";
+
+/// A whole command segment that runs the CLI's stop, restart or uninstall, read with the executable
+/// by its file name (`/usr/local/bin/reformed gateway restart`). The whole segment must match, so
+/// a path naming the words (`~/src/reformed gateway restart notes`) is not a command.
+static GATEWAY_CLI_RUN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)^{CLI_NAME}{CLI_OPTIONS}\s+gateway{CLI_OPTIONS}\s+(?:restart|stop|uninstall){CLI_OPTIONS}$"
+    ))
+    .expect("valid regex")
+});
 
 /// Command shapes that stop or restart the gateway. `start` is left out of the CLI branch: starting
 /// from inside a gateway is harmless. The CLI name must sit in command position, not inside a path
@@ -43,7 +56,7 @@ const CLI_OPTIONS: &str = r#"(?:\s+-\S+(?:\s+[^\s\-"']\S*)?)*"#;
 /// `--profile=w`) may sit on either side of `gateway`.
 static LIFECYCLE_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)(?:(?:^|[^/\w.\-])(?:hermes-agent-ultra|hermes|reformed)(?:\.(?:exe|cmd|bat|com|ps1))?{CLI_OPTIONS}\s+gateway{CLI_OPTIONS}\s+(?:restart|stop|uninstall)\b)|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*{GATEWAY_LABEL})|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*{GATEWAY_LABEL})|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\b(?:hermes|reformed)\b[^\n]*\bgateway)|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\b(?:hermes|reformed))"
+        r"(?i)(?:(?:^|[^/\w.\-]){CLI_NAME}{CLI_OPTIONS}\s+gateway{CLI_OPTIONS}\s+(?:restart|stop|uninstall)\b)|(?:launchctl\s+(?:kickstart|unload|load|stop|restart|submit|bootstrap|bootout|remove|disable)\b[^\n]*{GATEWAY_LABEL})|(?:systemctl\s+(?:-\S+\s+)*(?:restart|stop|start)\b[^\n]*{GATEWAY_LABEL})|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\b(?:hermes|reformed)\b[^\n]*\bgateway)|(?:\b(?:p?kill|taskkill|stop-process)\b[^\n]*\bgateway\b[^\n]*\b(?:hermes|reformed))"
     ))
     .expect("valid regex")
 });
@@ -92,37 +105,35 @@ const BLOCKED_MESSAGE: &str = "Blocked: cron job contains a gateway lifecycle co
 const CLOUD_SCRIPT_MESSAGE: &str = "Blocked: the cron script lives on a cloud-synced path (iCloud Drive / ~/Library/CloudStorage). Opening an evicted FileProvider placeholder can hang the guard's preflight scan indefinitely, so it is refused without being read. Move the script to a local, non-cloud path (e.g. ~/.reformed-agent/scripts/) and recreate the job.";
 
 /// Whether `text` holds a gateway lifecycle command: the raw-text pattern, the same pattern on each
-/// shell-tokenized segment (quotes and escapes resolved, so `kick"start"` is `kickstart`; the
-/// executed command read by its file name, so `/usr/local/bin/reformed` is `reformed`), with
-/// argv-list punctuation stripped, the order-independent `launchctl` pass and killers aimed at the
+/// shell-tokenized segment (quotes and escapes resolved, so `kick"start"` is `kickstart`) and on
+/// each quoted phrase alone (`eval "reformed gateway restart"`), with argv-list punctuation
+/// stripped, the CLI run by path, the order-independent `launchctl` pass and killers aimed at the
 /// gateway's own image.
 fn contains_gateway_lifecycle_command(text: &str) -> bool {
     let normalized = SHELL_LINE_CONTINUATION.replace_all(text, " ");
     if LIFECYCLE_PATTERN.is_match(&normalized) {
         return true;
     }
-    let tokenized = command_segments(&normalized)
-        .into_iter()
-        .any(|mut segment| {
-            if let Some(index) = executed_command_index(&segment) {
-                let name = segment[index]
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or_default();
-                let stem = name.split('.').next().unwrap_or_default().to_lowercase();
-                if GATEWAY_IMAGES.contains(&stem.as_str()) {
-                    segment[index] = name.to_string();
-                }
-            }
-            // A quoted phrase is one argument: its words must not read as separate tokens.
-            let joined = segment
-                .iter()
-                .map(|token| token.replace(char::is_whitespace, "_"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
-            LIFECYCLE_PATTERN.is_match(&joined) || LIFECYCLE_PATTERN.is_match(&stripped)
+    let tokenized = command_segments(&normalized).into_iter().any(|segment| {
+        // A quoted phrase is one argument: its words must not join the segment's other tokens.
+        let words: Vec<String> = segment
+            .iter()
+            .map(|token| token.replace(char::is_whitespace, "_"))
+            .collect();
+        let joined = words.join(" ");
+        let stripped = ARGV_LIST_PUNCTUATION.replace_all(&joined, " ");
+        let by_path = executed_command_index(&segment).is_some_and(|index| {
+            let name = executable_name(&segment[index]);
+            let command = format!("{name} {}", words[index + 1..].join(" "));
+            GATEWAY_CLI_RUN.is_match(command.trim_end())
         });
+        by_path
+            || LIFECYCLE_PATTERN.is_match(&joined)
+            || LIFECYCLE_PATTERN.is_match(&stripped)
+            || segment.iter().any(|token| {
+                token.contains(char::is_whitespace) && LIFECYCLE_PATTERN.is_match(token)
+            })
+    });
     tokenized
         || (LAUNCHCTL_LIFECYCLE_VERBS.is_match(&normalized)
             && GATEWAY_LABEL_PATTERN.is_match(&normalized))

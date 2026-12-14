@@ -22,7 +22,7 @@ fn is_shell_command_flag(argument: &str) -> bool {
 }
 
 /// Command-substitution bodies (backtick and innermost `$(…)`), on raw text as upstream reads them.
-static SUBSTITUTION: LazyLock<Regex> =
+pub(super) static SUBSTITUTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"`([^`]*)`|\$\(([^()]*)\)").expect("valid regex"));
 
 pub(super) fn substitution_bodies(text: &str) -> impl Iterator<Item = &str> {
@@ -31,8 +31,18 @@ pub(super) fn substitution_bodies(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|found| found.get(1).or(found.get(2)).map(|body| body.as_str()))
 }
 
-/// Wrappers that hand execution to their argument tail, so the real command sits further right.
-const TRANSPARENT_COMMAND_PREFIXES: [&str; 20] = [
+/// Wrappers and shell reserved words that hand execution to their argument tail, so the real
+/// command sits further right.
+const TRANSPARENT_COMMAND_PREFIXES: [&str; 29] = [
+    "then",
+    "do",
+    "else",
+    "{",
+    "!",
+    "time",
+    "if",
+    "while",
+    "until",
     "sudo",
     "doas",
     "env",
@@ -533,7 +543,7 @@ pub(super) fn referenced_scripts(command: &str, cwd: Option<&Path>) -> Vec<(Path
     references
 }
 
-/// Code passed through `sh|bash|… -c` (and `su -c` / `env -S`, `powershell -Command`, `cmd /c`),
+/// Code passed through `sh|bash|… -c` (and `su -c` / `env -S`, `eval`, `powershell`, `cmd /c`),
 /// for a recursive scan.
 pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
     let mut payloads = Vec::new();
@@ -557,27 +567,25 @@ pub(super) fn shell_command_payloads(command: &str) -> Vec<String> {
         };
         let arguments = &segment[index + 1..];
         let name = executable_name(&segment[index]).to_lowercase();
-        // String runners take the rest of the line as one command.
-        let runner_flags: &[&str] = match name.strip_suffix(".exe").unwrap_or(&name) {
-            "powershell" | "pwsh" => &["-c", "-command"],
-            "cmd" => &["/c", "/k"],
-            _ => &[],
-        };
-        if let Some(at) = arguments
-            .iter()
-            .position(|argument| runner_flags.contains(&argument.to_lowercase().as_str()))
-        {
-            payloads.push(arguments[at + 1..].join(" "));
-            continue;
-        }
-        if !SHELL_EXECUTABLES.contains(&name.as_str()) {
-            continue;
-        }
-        if let Some(at) = arguments[..arguments.len().saturating_sub(1)]
-            .iter()
-            .position(|argument| is_shell_command_flag(argument))
-        {
-            payloads.push(arguments[at + 1].clone());
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        // `sh -c [--] CMD` runs one argument; string runners run the rest of the line, and
+        // PowerShell's command may follow `-Command` or stand alone.
+        match name {
+            "powershell" | "pwsh" | "eval" => payloads.push(arguments.join(" ")),
+            "cmd" => payloads.extend(
+                arguments
+                    .iter()
+                    .position(|a| matches!(a.to_lowercase().as_str(), "/c" | "/k"))
+                    .map(|at| arguments[at + 1..].join(" ")),
+            ),
+            _ if SHELL_EXECUTABLES.contains(&name) => payloads.extend(
+                arguments
+                    .iter()
+                    .position(|a| is_shell_command_flag(a))
+                    .and_then(|at| arguments[at + 1..].iter().find(|a| *a != "--"))
+                    .cloned(),
+            ),
+            _ => {}
         }
     }
     payloads
