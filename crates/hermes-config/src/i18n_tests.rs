@@ -240,6 +240,22 @@ fn overlay_keys_and_leaves_that_are_not_text_are_dropped() {
 }
 
 #[test]
+fn every_alias_names_a_bundled_catalogue() {
+    for (name, id) in ALIASES {
+        assert!(
+            BUNDLED.iter().any(|(bundled, _)| bundled == id),
+            "{name} -> {id}"
+        );
+    }
+}
+
+#[test]
+fn an_unclosed_brace_names_no_placeholder() {
+    assert!(placeholders("left {open").is_empty());
+    assert_eq!(placeholders("{a} then {b"), BTreeSet::from(["a"]));
+}
+
+#[test]
 fn placeholders_are_filled_as_python_formats_them() {
     let n = 3;
     assert_eq!(

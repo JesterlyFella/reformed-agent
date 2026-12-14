@@ -204,10 +204,9 @@ fn resolve_language_id(value: &str, home: &Path) -> Option<String> {
     if supports(home, &key) {
         return Some(key);
     }
+    // Every alias names a bundled catalogue (`every_alias_names_a_bundled_catalogue`).
     if let Some((_, alias)) = ALIASES.iter().find(|(name, _)| *name == key) {
-        if supports(home, alias) {
-            return Some((*alias).to_string());
-        }
+        return Some((*alias).to_string());
     }
     let base = key.split('-').next().unwrap_or_default();
     supports(home, base).then(|| base.to_string())
@@ -276,10 +275,8 @@ fn overlay(home: &Path, lang: &str) -> HashMap<String, String> {
         .map_err(|error| error.to_string())
         .and_then(|text| parse_catalog(&text))
         .unwrap_or_else(|error| {
-            tracing::warn!(
-                "Failed to load the i18n overlay {}: {error}",
-                path.display()
-            );
+            let path = path.display();
+            tracing::warn!("Failed to load the i18n overlay {path}: {error}");
             HashMap::new()
         })
 }
