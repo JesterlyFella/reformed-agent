@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use hermes_config::set_user_config_value;
-use hermes_tools::approval::persistent_approval_mode;
+use hermes_tools::approval::{approval_state_from_env, ApprovalState};
 
 use super::{emit_command_output, AgentError, App, CommandResult};
 
@@ -38,14 +38,13 @@ pub(super) fn handle_approvals_command(
 }
 
 fn approvals_reply(home: &Path, requested: Option<&str>) -> String {
-    let current = persistent_approval_mode();
     let requested = match requested {
-        None | Some("") => return approval_mode_line(current),
+        None | Some("") => return approval_state_text(approval_state_from_env()),
         Some(mode @ ("manual" | "off")) => mode,
         Some("smart") => {
             return format!(
                 "Smart approval is not available in this build: no model judges commands here. {}",
-                approval_mode_line(current)
+                approval_state_text(approval_state_from_env())
             )
         }
         Some(_) => return APPROVALS_USAGE.to_string(),
@@ -53,22 +52,36 @@ fn approvals_reply(home: &Path, requested: Option<&str>) -> String {
     if let Err(err) = set_user_config_value(home, "approvals.mode", requested) {
         return format!("Failed to save approval mode: {err}");
     }
-    let effective = persistent_approval_mode();
-    if effective != requested {
+    let state = approval_state_from_env();
+    if state.saved != requested {
         return format!(
-            "Approval mode remains {effective}; the requested value did not become effective."
+            "Approval mode remains {}; the requested value did not become effective.",
+            state.saved
         );
     }
-    approval_mode_line(effective)
+    approval_state_text(state)
 }
 
-fn approval_mode_line(mode: &str) -> String {
-    let effect = match mode {
-        "off" => "dangerous commands run without asking wherever /yolo would let them; hardline blocks still apply",
-        "manual" => "dangerous commands need your approval",
-        _ => "this build has no smart approver, so it is enforced as manual",
+/// The saved mode, then what applies in this session, as the terminal guard resolves it.
+pub(super) fn approval_state_text(state: ApprovalState) -> String {
+    let saved = match state.saved {
+        "off" => "off",
+        "smart" => "smart (this build has no smart approver, so it is enforced as manual)",
+        _ => "manual",
     };
-    format!("Approval mode: {mode} (persistent profile setting): {effect}.")
+    let session = if state.bypass_active {
+        "dangerous commands run without approval; hardline blocks still apply"
+    } else if state.saved == "off" {
+        "the saved off is not active, so dangerous commands still need approval. It applies only to attended local CLI and TUI sessions; cron, webhook, gateway and unattended runs stay protected"
+    } else {
+        "dangerous commands need approval"
+    };
+    let env = if state.env_override {
+        " HERMES_YOLO_MODE is set for this process and overrides the saved mode in attended sessions."
+    } else {
+        ""
+    };
+    format!("Saved approval mode for this profile: {saved}. In this session: {session}.{env}")
 }
 
 /// `/autoprune [on|off|status]`: shows or saves `sessions.auto_prune`.

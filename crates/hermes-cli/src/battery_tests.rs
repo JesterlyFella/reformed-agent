@@ -92,7 +92,10 @@ fn sysfs_gives_the_first_system_battery() {
             plugged: false
         })
     );
+}
 
+#[test]
+fn sysfs_reads_mains_power_from_the_battery_status() {
     for (status, plugged) in [
         ("Charging", true),
         ("Full", true),

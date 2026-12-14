@@ -259,7 +259,7 @@ impl ToolHandler for TerminalHandler {
             let decision = self.approval.check_approval_with_authority(
                 command,
                 "local",
-                session_yolo || crate::approval::yolo_mode_from_env(),
+                crate::approval::local_yolo_requested(session_yolo, &authority),
                 std::env::var("SUDO_PASSWORD")
                     .map(|v| !v.trim().is_empty())
                     .unwrap_or(false),
