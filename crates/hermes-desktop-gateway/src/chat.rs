@@ -24,7 +24,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use hermes_agent::{AgentLoop, InterruptController, SessionPersistence};
+use hermes_agent::{AgentLoop, CodeIndex, InterruptController, SessionPersistence};
 use hermes_config::GatewayConfig;
 use hermes_core::{AgentResult, Message, MessageRole, StreamChunk, ToolSchema};
 use hermes_tools::gateway_approval;
@@ -45,6 +45,8 @@ mod admissions_restart_tests;
 #[cfg(test)]
 mod admissions_tests;
 mod canonical;
+#[cfg(test)]
+mod code_index_tests;
 mod defaults;
 mod history;
 mod host;
@@ -480,6 +482,10 @@ pub struct Chat {
     revocation_gen: Arc<std::sync::atomic::AtomicU64>,
     /// Gateway-owned PTY terminal sessions for local native desktop clients.
     pty: pty_manager::PtyManager,
+    /// The code index turns' agents share ([`AgentLoop::reuse_code_index`]), so a turn reads
+    /// only the files changed since the last instead of the whole working folder. One for the
+    /// gateway, as every session's turns index the same folder.
+    code_index: Mutex<Option<Arc<Mutex<CodeIndex>>>>,
 }
 
 /// A prompt taken for a session: its turn started, or it waits behind the running turn.
@@ -555,6 +561,7 @@ impl Chat {
             tools: OnceLock::new(),
             revocation_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             pty: pty_manager::PtyManager::default(),
+            code_index: Mutex::default(),
         }
     }
 
@@ -1727,6 +1734,9 @@ impl Turn {
         let turn_tools = tools::for_turn(chat.gateway_tools(), &config, self, session, &stop);
         let tools = Arc::new(turn_tools.agent);
         let mut agent = AgentLoop::with_interrupt(agent_config, tools, provider, stop);
+        let mut kept = chat.code_index.lock().unwrap_or_else(|e| e.into_inner());
+        *kept = agent.reuse_code_index(kept.take());
+        drop(kept);
         agent.callbacks = Arc::new(turn_tools.callbacks);
         Ok((agent, turn_tools.offered, turn_tools.unfinished))
     }
