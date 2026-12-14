@@ -571,15 +571,66 @@ struct TailSpec {
     max_chars: Option<usize>,
 }
 
+/// The tail a negative `offset` asks for: the last N lines, which `limit`
+/// still bounds per page.
+fn tail_spec(params: &Value, limit: Option<u64>, unbounded: bool) -> Option<TailSpec> {
+    let n = Some(parse_int_param(params.get("offset"), DEFAULT_READ_OFFSET))
+        .filter(|n| *n < 0)
+        .map(i64::unsigned_abs)?;
+    Some(TailSpec {
+        n,
+        page: n.min(limit.unwrap_or(u64::MAX)),
+        max_chars: unbounded.then_some(DEFAULT_MAX_READ_CHARS),
+    })
+}
+
+/// The part of extracted document `text` that a tail, or `offset` and `limit`,
+/// asks for.
+fn document_window(
+    text: &str,
+    tail: Option<TailSpec>,
+    offset: Option<u64>,
+    limit: Option<u64>,
+) -> String {
+    if let Some(spec) = tail {
+        // Extracted text is valid UTF-8 in memory, so its window cannot fail.
+        let window = std::io::Cursor::new(text.as_bytes());
+        return tail_window(window, spec.n, spec.page, spec.max_chars)
+            .unwrap_or_default()
+            .join("\n");
+    }
+    let skip = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
+    let take = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+    text.lines()
+        .skip(skip)
+        .take(take)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Credits a read of `content` to the file at `path`, if it is tracked.
+async fn note_read_credit(
+    params: &Value,
+    path: &str,
+    offset: Option<u64>,
+    limit: Option<u64>,
+    content: &str,
+) {
+    if let Some(file) = crate::file_state::tracked_file(path).await {
+        crate::file_state::note_read(params, &file, offset, limit, content).await;
+    }
+}
+
 /// The text of a local document `read_file` extracts (PDF, Office,
 /// OpenDocument, EPUB or notebook) at `effective_path`, the path the read
-/// guards passed. `None` leaves the read to the ordinary path: not a
-/// document, not a regular file, or a notebook that is not valid JSON.
+/// guards passed. `None` leaves the read to the ordinary path: not local, not
+/// a document, not a regular file, or a notebook that is not valid JSON.
 async fn read_local_document(
+    is_local: bool,
     effective_path: &str,
     raw_path: &str,
 ) -> Result<Option<String>, ToolError> {
-    let Some(kind) = super::doc_extract::document_kind(effective_path) else {
+    let Some(kind) = super::doc_extract::document_kind(effective_path).filter(|_| is_local) else {
         return Ok(None);
     };
     let (file, shown) = (PathBuf::from(effective_path), raw_path.to_owned());
@@ -760,36 +811,10 @@ impl ReadFileHandler {
         let unbounded = params.get("limit").is_none();
         let (offset, limit) = normalize_read_pagination(params.get("offset"), params.get("limit"));
         // A negative offset asks for the last N lines; limit still bounds the page.
-        let tail = Some(parse_int_param(params.get("offset"), DEFAULT_READ_OFFSET))
-            .filter(|n| *n < 0)
-            .map(i64::unsigned_abs);
-        let tail = tail.map(|n| TailSpec {
-            n,
-            page: n.min(limit.unwrap_or(u64::MAX)),
-            max_chars: unbounded.then_some(DEFAULT_MAX_READ_CHARS),
-        });
-        let document = if is_local {
-            read_local_document(&effective_path, path).await?
-        } else {
-            None
-        };
+        let tail = tail_spec(&params, limit, unbounded);
+        let document = read_local_document(is_local, &effective_path, path).await?;
         let content = match (&document, tail) {
-            // Extracted text is valid UTF-8 in memory, so its window cannot fail.
-            (Some(text), Some(spec)) => {
-                let window = std::io::Cursor::new(text.as_bytes());
-                tail_window(window, spec.n, spec.page, spec.max_chars)
-                    .unwrap_or_default()
-                    .join("\n")
-            }
-            (Some(text), None) => {
-                let skip = usize::try_from(offset.unwrap_or(0)).unwrap_or(usize::MAX);
-                let take = limit.map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
-                text.lines()
-                    .skip(skip)
-                    .take(take)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
+            (Some(text), _) => document_window(text, tail, offset, limit),
             (None, Some(spec)) => {
                 self.read_tail_content(&effective_path, path, is_local, spec)
                     .await?
@@ -807,12 +832,8 @@ impl ReadFileHandler {
         }
         // A tail earns no read credit: checking its view would load the whole file.
         // Nor does extracted text, so write_file cannot replace a document with it.
-        if let (None, None, Some(file)) = (
-            &tail,
-            &document,
-            crate::file_state::tracked_file(&effective_path).await,
-        ) {
-            crate::file_state::note_read(&params, &file, offset, limit, &content).await;
+        if tail.is_none() && document.is_none() {
+            note_read_credit(&params, &effective_path, offset, limit, &content).await;
         }
         Ok(content)
     }
