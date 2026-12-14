@@ -76,11 +76,13 @@ fn is_blocked_ipv4(ip: &Ipv4Addr) -> bool {
 }
 
 fn embedded_ipv4(ip: &Ipv6Addr) -> Option<Ipv4Addr> {
-    let s = ip.segments();
-    match s {
-        [0x2002, hi, lo, ..] => Some(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo))),
-        [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] | [0, 0, 0, 0, 0xffff, 0, hi, lo] => {
-            Some(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)))
+    let o = ip.octets();
+    match ip.segments() {
+        // 6to4 (2002::/16) carries the IPv4 address in octets 2..6.
+        [0x2002, ..] => Some(Ipv4Addr::new(o[2], o[3], o[4], o[5])),
+        // NAT64 (64:ff9b::/96) and IPv4-translated (::ffff:0:0/96) in the last 4.
+        [0x64, 0xff9b, 0, 0, 0, 0, ..] | [0, 0, 0, 0, 0xffff, 0, ..] => {
+            Some(Ipv4Addr::new(o[12], o[13], o[14], o[15]))
         }
         _ => ip.to_ipv4(),
     }
@@ -120,11 +122,7 @@ pub(super) fn is_blocked_hostname(host: &str) -> bool {
 }
 
 fn has_raw_whitespace_or_control(raw: &str) -> bool {
-    raw.is_empty()
-        || raw.trim() != raw
-        || raw
-            .chars()
-            .any(|c| c < ' ' || c == '\x7f' || c.is_control())
+    raw.is_empty() || raw.trim() != raw || raw.chars().any(char::is_control)
 }
 
 fn validate_raw_port(port: &str) -> bool {
