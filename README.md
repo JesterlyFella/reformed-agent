@@ -113,8 +113,8 @@ gh attestation verify hermes-linux-x86_64.tar.gz --repo yungSNAT/reformed-agent
 
 ### Container image
 
-Releases after v0.23.1 also publish a Linux image (`amd64`, `arm64`) holding the release's
-own binary on Debian 13 with `sh`, `bash` and `git` for the agent's terminal and git tools.
+Releases after v0.23.1 also publish a Linux image (`amd64`, `arm64`, `arm/v7`, `386` and `riscv64`)
+holding the release's own binary on Debian 13 with `sh`, `bash` and `git` for the agent's terminal and git tools.
 `<version>` is the release without its `v`; `latest` names the highest stable release.
 The image runs as user 10000 and keeps its profile in `/data`; for a bind mount, add
 `--user "$(id -u):$(id -g)"`.
@@ -142,7 +142,7 @@ docker run --rm "$image@$digest" --version
 ```
 
 The release workflow signs the image index and each platform's image, so `cosign verify`
-also accepts the digest of the `amd64` or `arm64` image.
+also accepts the digest of any one platform's image.
 
 ### Desktop app
 
