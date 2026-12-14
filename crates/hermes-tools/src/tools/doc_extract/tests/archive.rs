@@ -4,8 +4,8 @@ use super::{zip_of, zip_with};
 use crate::tools::doc_extract::archive::{
     part_path, Package, MAX_ARCHIVE_MEMBERS, MAX_UNCOMPRESSED_BYTES,
 };
-use crate::tools::doc_extract::pdf::PDF_TIME_LIMIT;
-use crate::tools::doc_extract::{document_kind, Kind, MAX_DOCUMENT_BYTES};
+use crate::tools::doc_extract::pdf::{PDF_STREAM_LIMIT, PDF_TIME_LIMIT};
+use crate::tools::doc_extract::{document_kind, Kind, MAX_DOCUMENT_BYTES, MAX_TEXT_BYTES};
 
 // ── Kinds and paths ─────────────────────────────────────────────────────
 
@@ -61,6 +61,8 @@ fn limits_have_their_documented_values() {
     assert_eq!(MAX_UNCOMPRESSED_BYTES, 209_715_200);
     assert_eq!(MAX_ARCHIVE_MEMBERS, 10_000);
     assert_eq!(PDF_TIME_LIMIT, Duration::from_secs(30));
+    assert_eq!(PDF_STREAM_LIMIT, 33_554_432);
+    assert_eq!(MAX_TEXT_BYTES, 67_108_864);
 }
 
 // ── Safety 1: archive expansion and member count ────────────────────────

@@ -1,27 +1,53 @@
 //! PDF text, parsed on a bounded thread.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use super::Budget;
+
 pub(super) const PDF_TIME_LIMIT: Duration = Duration::from_secs(30);
+/// Most bytes one PDF stream may decompress to, both while loading (object
+/// and cross-reference streams) and for each page's content: an eighth of
+/// lopdf's 256 MiB default. A page whose content passes it reads as empty.
+pub(super) const PDF_STREAM_LIMIT: usize = 32 << 20;
+
+/// Held by the one PDF parse allowed at a time. A parse past its time limit
+/// keeps its thread until its next cancellation check, so a retry must not
+/// start a second parse beside it: a later request waits for the lock within
+/// its own time limit, and if that runs out it is cancelled before it starts.
+pub(super) static PDF_PARSE: Mutex<()> = Mutex::new(());
 /// A PDF page with fewer extracted characters than this counts as empty.
 pub(super) const PDF_EMPTY_PAGE_CHARS: usize = 20;
 pub(super) const MAX_PAGE_RANGES: usize = 20;
 
 /// Runs `job` on its own thread and waits at most `limit` for it. A panic in
-/// `job` becomes an error. A job past the limit is left to finish on its own:
-/// a thread cannot be stopped, but the read no longer waits for it.
+/// `job` becomes an error. A thread cannot be stopped, so a job past the limit
+/// has the flag it is given set, and should stop at its next check of it.
 pub(super) fn run_bounded<T: Send + 'static>(
     limit: Duration,
-    job: impl FnOnce() -> T + Send + 'static,
+    job: impl FnOnce(&AtomicBool) -> T + Send + 'static,
 ) -> Result<T, String> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = send.send(std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)));
+        let run = std::panic::AssertUnwindSafe(|| job(&flag));
+        let _ = send.send(std::panic::catch_unwind(run));
     });
-    receive
-        .recv_timeout(limit)
+    let outcome = receive.recv_timeout(limit);
+    cancel.store(outcome.is_err(), Ordering::Relaxed);
+    outcome
         .map_err(|_| format!("parsing did not finish within {} seconds", limit.as_secs()))?
         .map_err(|_| "parser crashed on this file".to_owned())
+}
+
+/// An error once `cancel` is set.
+fn live(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("parse cancelled after the time limit".into());
+    }
+    Ok(())
 }
 
 fn shell_quote(text: &str) -> String {
@@ -91,20 +117,32 @@ pub(super) fn pdf_text(pages: &[String], shown: &str) -> Result<String, String> 
     ))
 }
 
-/// The text of each page. lopdf bounds every stream it decompresses (256 MiB
-/// by default), so a compressed bomb fails instead of exhausting memory. A
-/// page whose text cannot be decoded, or passes that bound, reads as empty.
-fn pdf_pages(data: &[u8]) -> Result<Vec<String>, String> {
-    let document = lopdf::Document::load_mem(data).map_err(|e| e.to_string())?;
-    let pages = document.get_pages().into_keys().map(|page| {
-        let chunks = document.extract_text_chunks(&[page]);
-        chunks.into_iter().filter_map(Result::ok).collect()
-    });
-    Ok(pages.collect())
+/// The text of each page, holding [`PDF_PARSE`]. Every stream decompresses to
+/// at most `PDF_STREAM_LIMIT`, so a compressed bomb fails instead of
+/// exhausting memory, and the pages' text is charged to a text budget. A page
+/// whose text cannot be decoded, or passes that bound, reads as empty.
+/// `cancel` is checked before loading and before each page. lopdf decodes
+/// object and cross-reference streams while loading, which cannot be
+/// cancelled: a parse still loading at its time limit runs until loading ends.
+pub(super) fn pdf_pages(data: &[u8], cancel: &AtomicBool) -> Result<Vec<String>, String> {
+    let _only = PDF_PARSE.lock().unwrap_or_else(PoisonError::into_inner);
+    live(cancel)?;
+    let options = lopdf::LoadOptions::with_max_decompressed_size(PDF_STREAM_LIMIT);
+    let document =
+        lopdf::Document::load_mem_with_options(data, options).map_err(|e| e.to_string())?;
+    let (mut pages, mut budget) = (Vec::new(), Budget::default());
+    for page in document.get_pages().into_keys() {
+        live(cancel)?;
+        let chunks = document.extract_text_chunks_with_limit(&[page], PDF_STREAM_LIMIT);
+        let text: String = chunks.into_iter().filter_map(Result::ok).collect();
+        budget.charge(text.len())?;
+        pages.push(text);
+    }
+    Ok(pages)
 }
 
 pub(super) fn pdf(data: Vec<u8>, shown: &str) -> Result<String, String> {
-    let pages = run_bounded(PDF_TIME_LIMIT, move || pdf_pages(&data))
+    let pages = run_bounded(PDF_TIME_LIMIT, move |cancel| pdf_pages(&data, cancel))
         .map_err(|e| format!("PDF {e}"))?
         .map_err(|e| format!("PDF extraction failed: {e}"))?;
     pdf_text(&pages, shown)

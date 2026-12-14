@@ -4,7 +4,7 @@ use quick_xml::events::BytesStart;
 
 use super::archive::Package;
 use super::xml::{attr, push_text, walk_xml, Xml};
-use super::{joined, MAX_COLS, MAX_ROWS_PER_SHEET};
+use super::{joined, Budget, MAX_COLS, MAX_ROWS_PER_SHEET};
 
 /// Most spaces one OpenDocument `text:s` element expands to.
 pub(super) const MAX_SPACES: usize = 1_024;
@@ -29,15 +29,19 @@ pub(super) fn odf_text(data: &[u8]) -> Result<String, String> {
         Xml::Open("tab", _) => push_text(&mut open, "\t"),
         Xml::Open("line-break", _) => push_text(&mut open, "\n"),
         Xml::Open("s", tag) => {
-            let count = attr(tag, "c", true)
-                .and_then(|c| c.parse::<usize>().ok())
-                .unwrap_or(1);
-            push_text(&mut open, &" ".repeat(count.min(MAX_SPACES)));
+            let count = repeats(tag, "c").min(MAX_SPACES);
+            if package.text.take(count) {
+                push_text(&mut open, &" ".repeat(count));
+            }
         }
         Xml::Text(text) => push_text(&mut open, text),
         _ => {}
     })?;
-    joined(lines, "OpenDocument file contains no extractable text")
+    joined(
+        lines,
+        "OpenDocument file contains no extractable text",
+        &mut package.text,
+    )
 }
 
 fn repeats(tag: &BytesStart<'_>, name: &str) -> usize {
@@ -58,14 +62,26 @@ fn close_table(out: &mut Vec<String>, rows: &mut Vec<String>) {
     out.push(String::new());
 }
 
+/// Ends a cell: `repeat` copies of `text` join `row` up to the column limit,
+/// once `budget` has paid for them.
+fn close_cell(row: &mut Vec<String>, text: String, repeat: usize, budget: &mut Budget) {
+    let copies = repeat.min(MAX_COLS.saturating_sub(row.len()));
+    if budget.take(text.len().saturating_mul(copies)) {
+        row.extend(std::iter::repeat_n(text, copies));
+    }
+}
+
 /// Ends a row: trailing empty cells are cut, and `repeat` copies join `rows`
-/// up to the sheet limit.
-fn close_row(row: &mut Vec<String>, repeat: usize, rows: &mut Vec<String>) {
+/// up to the sheet limit, once `budget` has paid for them.
+fn close_row(row: &mut Vec<String>, repeat: usize, rows: &mut Vec<String>, budget: &mut Budget) {
     while row.last().is_some_and(|text| text.trim().is_empty()) {
         row.pop();
     }
     let copies = repeat.min(MAX_ROWS_PER_SHEET.saturating_sub(rows.len()));
-    rows.extend(std::iter::repeat_n(row.join("\t"), copies));
+    let line = row.join("\t");
+    if budget.take(line.len().saturating_mul(copies)) {
+        rows.extend(std::iter::repeat_n(line, copies));
+    }
 }
 
 /// Each table of an OpenDocument spreadsheet as tab-separated rows, with
@@ -86,15 +102,14 @@ pub(super) fn ods(data: &[u8]) -> Result<String, String> {
             row.clear();
             row_repeat = repeats(tag, "number-rows-repeated");
         }
-        Xml::Close("table-row") => close_row(&mut row, row_repeat, &mut rows),
+        Xml::Close("table-row") => close_row(&mut row, row_repeat, &mut rows, &mut package.text),
         Xml::Open("table-cell" | "covered-table-cell", tag) => {
             cell = Some(String::new());
             col_repeat = repeats(tag, "number-columns-repeated");
         }
         Xml::Close("table-cell" | "covered-table-cell") => {
             let text = cell.take().unwrap_or_default();
-            let copies = col_repeat.min(MAX_COLS.saturating_sub(row.len()));
-            row.extend(std::iter::repeat_n(text, copies));
+            close_cell(&mut row, text, col_repeat, &mut package.text);
         }
         Xml::Open("p", _) => {
             // Paragraphs within one cell are joined with a space.
@@ -109,5 +124,9 @@ pub(super) fn ods(data: &[u8]) -> Result<String, String> {
         }
         _ => {}
     })?;
-    joined(out, "OpenDocument spreadsheet has no sheets")
+    joined(
+        out,
+        "OpenDocument spreadsheet has no sheets",
+        &mut package.text,
+    )
 }

@@ -1,18 +1,22 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::pdf_with;
 use crate::tools::doc_extract::pdf::{
-    page_ranges, pdf, pdf_text, run_bounded, MAX_PAGE_RANGES, PDF_EMPTY_PAGE_CHARS,
+    page_ranges, pdf, pdf_pages, pdf_text, run_bounded, MAX_PAGE_RANGES, PDF_EMPTY_PAGE_CHARS,
+    PDF_PARSE,
 };
 
 // ── Safety 4: PDF ───────────────────────────────────────────────────────
 
 #[test]
 fn bounded_jobs_report_panics_and_overruns() {
-    assert_eq!(run_bounded(Duration::from_secs(5), || 7), Ok(7));
-    let crashed = run_bounded(Duration::from_secs(5), || -> u8 { panic!("hostile input") });
+    assert_eq!(run_bounded(Duration::from_secs(5), |_| 7), Ok(7));
+    let crashed = run_bounded(Duration::from_secs(5), |_| -> u8 {
+        panic!("hostile input")
+    });
     assert_eq!(crashed.unwrap_err(), "parser crashed on this file");
-    let slow = run_bounded(Duration::from_millis(50), || {
+    let slow = run_bounded(Duration::from_millis(50), |_| {
         std::thread::sleep(Duration::from_secs(2));
     });
     assert_eq!(slow.unwrap_err(), "parsing did not finish within 0 seconds");
@@ -104,4 +108,49 @@ fn page_ranges_collapse_runs_and_stop_at_the_limit() {
     assert!(twenty.ends_with(", 39"), "{twenty}");
     let more = page_ranges(&odd(MAX_PAGE_RANGES + 1));
     assert!(more.ends_with(", 39 and 1 more ranges"), "{more}");
+}
+
+#[test]
+fn a_job_past_its_limit_is_told_to_stop() {
+    let (stopped, saw_stop) = std::sync::mpsc::channel();
+    let slow = run_bounded(Duration::from_millis(50), move |cancel: &AtomicBool| {
+        while !cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stopped.send(()).unwrap();
+    });
+    assert!(slow.is_err());
+    saw_stop
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the job never saw its cancellation");
+    // A job within its limit is not cancelled.
+    let flag = run_bounded(Duration::from_secs(5), |cancel| {
+        cancel.load(Ordering::Relaxed)
+    });
+    assert_eq!(flag, Ok(false));
+}
+
+#[test]
+fn a_cancelled_parse_stops_before_loading() {
+    let err = pdf_pages(b"not a pdf", &AtomicBool::new(true)).unwrap_err();
+    assert_eq!(err, "parse cancelled after the time limit");
+    let pages = pdf_pages(
+        &pdf_with("BT /F1 24 Tf (Hi) Tj ET"),
+        &AtomicBool::new(false),
+    );
+    assert_eq!(pages.unwrap().len(), 1);
+}
+
+#[test]
+fn one_pdf_is_parsed_at_a_time() {
+    let data = pdf_with("BT /F1 24 Tf 72 700 Td (Queued) Tj ET");
+    let parse = |limit, data: Vec<u8>| run_bounded(limit, move |c| pdf_pages(&data, c));
+    let busy = PDF_PARSE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let waited = parse(Duration::from_millis(200), data.clone());
+    assert!(waited.is_err(), "a second parse ran beside the first");
+    drop(busy);
+    let pages = parse(Duration::from_secs(20), data).unwrap().unwrap();
+    assert!(pages[0].contains("Queued"), "{pages:?}");
 }

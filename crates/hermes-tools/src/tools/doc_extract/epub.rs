@@ -90,5 +90,5 @@ pub(super) fn epub(data: &[u8]) -> Result<String, String> {
         out.extend(lines);
         out.push(String::new());
     }
-    joined(out, "EPUB contains no extractable text")
+    joined(out, "EPUB contains no extractable text", &mut package.text)
 }

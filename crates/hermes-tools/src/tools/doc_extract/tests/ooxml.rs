@@ -1,7 +1,8 @@
+use super::opendoc::fails_at_the_text_budget;
 use super::{docx_of, zip_of};
 use crate::tools::doc_extract::ooxml::{docx, pptx};
 use crate::tools::doc_extract::xlsx::{column_index, sheet_rows, xlsx};
-use crate::tools::doc_extract::{MAX_COLS, MAX_ROWS_PER_SHEET};
+use crate::tools::doc_extract::{Budget, MAX_COLS, MAX_ROWS_PER_SHEET, MAX_TEXT_BYTES};
 
 // ── Formats ─────────────────────────────────────────────────────────────
 
@@ -129,12 +130,12 @@ fn sheets_stop_at_the_row_and_column_limits() {
         "<worksheet>{}</worksheet>",
         row.repeat(MAX_ROWS_PER_SHEET + 2)
     );
-    let rows = sheet_rows(xml.as_bytes(), "s", &[]).unwrap();
+    let rows = sheet_rows(xml.as_bytes(), "s", &[], &mut Budget::default()).unwrap();
     assert_eq!(rows.len(), MAX_ROWS_PER_SHEET);
 
     let edge =
         r#"<worksheet><row><c r="IV1"><v>last</v></c><c r="IW1"><v>over</v></c></row></worksheet>"#;
-    let rows = sheet_rows(edge.as_bytes(), "s", &[]).unwrap();
+    let rows = sheet_rows(edge.as_bytes(), "s", &[], &mut Budget::default()).unwrap();
     assert_eq!(rows, vec![format!("{}last", "\t".repeat(MAX_COLS - 1))]);
 }
 
@@ -195,4 +196,29 @@ fn pptx_errors_name_the_problem() {
         pptx(&zip_of(&[("a", "b")])).unwrap_err(),
         "Missing ppt/presentation.xml"
     );
+}
+
+/// B2: one 1 MiB shared string is referenced by 200 rows of 256 cells, about
+/// 50 GiB once each cell copies it.
+#[test]
+fn xlsx_shared_strings_stop_at_the_text_budget() {
+    let shared = format!("<sst><si><t>{}</t></si></sst>", "s".repeat(1 << 20));
+    let row = format!("<row>{}</row>", r#"<c t="s"><v>0</v></c>"#.repeat(MAX_COLS));
+    let sheet = format!(
+        "<worksheet><sheetData>{}</sheetData></worksheet>",
+        row.repeat(200)
+    );
+    let book = zip_of(&[
+        ("xl/workbook.xml", XLSX_WORKBOOK),
+        ("xl/_rels/workbook.xml.rels", XLSX_RELS),
+        ("xl/sharedStrings.xml", &shared),
+        ("xl/worksheets/sheet1.xml", &sheet),
+    ]);
+    fails_at_the_text_budget(|| xlsx(&book));
+    // A sheet read alone leaves out what its budget cannot pay for.
+    let mut budget = Budget::default();
+    let shared = vec!["s".repeat(MAX_TEXT_BYTES / 2 + 1)];
+    let rows = sheet_rows(row.as_bytes(), "s", &shared, &mut budget).unwrap();
+    assert_eq!(rows[0].len(), shared[0].len() + MAX_COLS - 1);
+    assert!(budget.charge(0).is_err());
 }

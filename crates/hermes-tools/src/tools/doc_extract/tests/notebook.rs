@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 use crate::tools::doc_extract::notebook::{base64_bytes, human_size, notebook, MAX_OUTPUT_CHARS};
 
-fn notebook_v4() -> Value {
+pub(super) fn notebook_v4() -> Value {
     json!({"cells": [
         {"cell_type": "markdown", "source": ["# Title\n", "text"]},
         {"cell_type": "code", "source": "print(1)\n", "outputs": [

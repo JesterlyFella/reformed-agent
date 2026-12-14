@@ -4,16 +4,19 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
 use super::xml::{attr, walk_xml, Xml};
+use super::Budget;
 
 /// Most members a document archive may list.
 pub(super) const MAX_ARCHIVE_MEMBERS: usize = 10_000;
 /// Most bytes decompressed from one document archive, all members together.
 pub(super) const MAX_UNCOMPRESSED_BYTES: u64 = 200 << 20;
 
-/// A document archive whose reads share one decompression budget.
+/// A document archive whose reads share one decompression budget, and whose
+/// text shares one text budget.
 pub(super) struct Package<'a> {
     zip: zip::ZipArchive<Cursor<&'a [u8]>>,
     pub(super) left: u64,
+    pub(super) text: Budget,
 }
 
 impl<'a> Package<'a> {
@@ -29,6 +32,7 @@ impl<'a> Package<'a> {
         Ok(Self {
             zip,
             left: MAX_UNCOMPRESSED_BYTES,
+            text: Budget::default(),
         })
     }
 

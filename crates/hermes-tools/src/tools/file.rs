@@ -812,7 +812,9 @@ impl ReadFileHandler {
         let (offset, limit) = normalize_read_pagination(params.get("offset"), params.get("limit"));
         // A negative offset asks for the last N lines; limit still bounds the page.
         let tail = tail_spec(&params, limit, unbounded);
-        let document = read_local_document(is_local, &effective_path, path).await?;
+        // `raw` reads a document's file as it is, such as a notebook's JSON.
+        let extract = is_local && params.get("raw").and_then(Value::as_bool) != Some(true);
+        let document = read_local_document(extract, &effective_path, path).await?;
         let content = match (&document, tail) {
             (Some(text), _) => document_window(text, tail, offset, limit),
             (None, Some(spec)) => {
@@ -870,6 +872,13 @@ impl ToolHandler for ReadFileHandler {
             }),
         );
         props.insert(
+            "raw".into(),
+            json!({
+                "type": "boolean",
+                "description": "true reads a document's file as it is, without text extraction: a Jupyter notebook's JSON, to edit it"
+            }),
+        );
+        props.insert(
             "addressing".into(),
             json!({
                 "type": "string",
@@ -880,7 +889,7 @@ impl ToolHandler for ReadFileHandler {
 
         tool_schema(
             "read_file",
-            "Read file contents with optional offset and line limit, or list a directory. Returns the file content as a string with line numbers. PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument (.odt, .ods, .odp), EPUB and Jupyter notebook files are read as their extracted text, which offset and limit page.",
+            "Read file contents with optional offset and line limit, or list a directory. Returns the file content as a string with line numbers. PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument (.odt, .ods, .odp), EPUB and Jupyter notebook files are read as their extracted text, which offset and limit page; raw: true reads a notebook's JSON instead, as editing it needs.",
             JsonSchema::object(props, vec!["path".into()]),
         )
     }

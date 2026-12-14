@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use hermes_core::{AgentError, CommandOutput, TerminalBackend, ToolError, ToolHandler};
 use serde_json::{json, Value};
 
+use super::notebook::notebook_v4;
 use super::{docx_of, paragraphs};
 use crate::tools::doc_extract::{extract, extract_file, Kind, MAX_DOCUMENT_BYTES};
 use crate::tools::file::{ReadFileHandler, WriteFileHandler};
@@ -309,4 +310,82 @@ fn every_kind_dispatches_to_its_extractor() {
     assert!(extract(Kind::Pdf, b"x".to_vec(), "f")
         .unwrap_err()
         .starts_with("PDF "));
+}
+
+fn on_local<T>(run: impl FnOnce() -> T) -> T {
+    crate::test_env::with_env(&[("TERMINAL_ENV", None), ("TERMINAL_BACKEND", None)], run)
+}
+
+/// One `read_file` call on `backend`, delivered to the model as the agent
+/// loop delivers it.
+fn delivered_read(backend: Arc<dyn TerminalBackend>, mut params: Value) -> String {
+    crate::file_state::prepare_call("read_file", &mut params);
+    let content = on_local(|| block_on(ReadFileHandler::new(backend).execute(params.clone())));
+    let content = content.unwrap();
+    crate::file_state::delivered("read_file", &params, true, &content, false);
+    content
+}
+
+fn write_over(path: &str) -> Result<String, ToolError> {
+    let handler = WriteFileHandler::new(Arc::new(EchoBackend::default()));
+    on_local(|| block_on(handler.execute(json!({ "path": path, "content": "{}" }))))
+}
+
+#[test]
+fn a_raw_read_shows_a_notebooks_json_and_lets_write_file_replace_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let notebook = notebook_v4().to_string();
+    let path = write_file(tmp.path(), "edit.ipynb", notebook.as_bytes());
+    let echo = Arc::new(EchoBackend::default());
+    let cells = delivered_read(echo, json!({ "path": path, "raw": false }));
+    assert!(cells.starts_with("# ── Markdown cell 1 ──"), "{cells}");
+    let refused = write_over(&path).unwrap_err().to_string();
+    assert!(
+        refused.contains("read it with raw: true to see its JSON"),
+        "{refused}"
+    );
+
+    let disk = Arc::new(hermes_environments::LocalBackend::new(30, 100_000));
+    let raw = delivered_read(disk, json!({ "path": path, "raw": true }));
+    assert_eq!(raw, notebook);
+    write_over(&path).expect("a raw read did not earn write credit");
+
+    let text = write_file(tmp.path(), "plain.txt", b"text");
+    let refused = write_over(&text).unwrap_err().to_string();
+    assert!(!refused.contains("raw: true"), "{refused}");
+}
+
+#[test]
+fn extracted_text_earns_no_read_credit_even_where_it_matches_the_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Line 2 of the notebook's JSON and of its extracted text are both `}`.
+    let json = "{\"cells\":[{\"cell_type\":\"markdown\",\"source\":\"}\"}],\"nbformat\":4\n}";
+    let path = write_file(tmp.path(), "brace.ipynb", json.as_bytes());
+    let echo = Arc::new(EchoBackend::default());
+    let line = delivered_read(echo, json!({ "path": path, "offset": 2, "limit": 1 }));
+    assert_eq!(line, "}");
+    std::fs::write(&path, "{}\n").unwrap();
+    // Had that line counted as read, the refusal would say the file changed.
+    let refused = write_over(&path).unwrap_err().to_string();
+    assert!(!refused.contains("modified since"), "{refused}");
+    assert!(
+        refused.contains("has not seen its full current content"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_changed_document_is_extracted_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("draft.docx");
+    let read = || {
+        extract_file(&path, Kind::Docx, "draft.docx")
+            .unwrap()
+            .unwrap()
+    };
+    std::fs::write(&path, docx_of(&paragraphs(&["first"]))).unwrap();
+    assert_eq!(read(), "first\n");
+    assert_eq!(read(), "first\n");
+    std::fs::write(&path, docx_of(&paragraphs(&["second draft"]))).unwrap();
+    assert_eq!(read(), "second draft\n");
 }

@@ -1,6 +1,23 @@
+use std::time::{Duration, Instant};
+
 use super::zip_of;
 use crate::tools::doc_extract::opendoc::{odf_text, ods, MAX_SPACES};
-use crate::tools::doc_extract::{MAX_COLS, MAX_ROWS_PER_SHEET};
+use crate::tools::doc_extract::{MAX_COLS, MAX_ROWS_PER_SHEET, MAX_TEXT_BYTES};
+
+/// Asserts that `read` fails at the text budget, and quickly.
+pub(super) fn fails_at_the_text_budget(read: impl FnOnce() -> Result<String, String>) {
+    let start = Instant::now();
+    let err = read().unwrap_err();
+    assert_eq!(
+        err,
+        format!("Document text passes the limit of {MAX_TEXT_BYTES} bytes")
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}
 
 #[test]
 fn odt_text_expands_tabs_spaces_and_line_breaks() {
@@ -75,4 +92,37 @@ fn ods_expands_repeats_within_the_sheet_limits() {
     let wide = r#"<table:table><table:table-row><table:table-cell table:number-columns-repeated="300"><text:p>y</text:p></table:table-cell></table:table-row></table:table>"#;
     let text = ods(&zip_of(&[("content.xml", wide)])).unwrap();
     assert_eq!(text.lines().nth(1).unwrap().split('\t').count(), MAX_COLS);
+}
+
+/// B1: one row repeated 5,000 times holds a 1 MiB cell repeated 256 times,
+/// about 1.3 TB of text from about 1 KiB compressed.
+#[test]
+fn ods_repeats_stop_at_the_text_budget() {
+    let content = format!(
+        r#"<table:table><table:table-row table:number-rows-repeated="5000"><table:table-cell table:number-columns-repeated="256"><text:p>{}</text:p></table:table-cell></table:table-row></table:table>"#,
+        "x".repeat(1 << 20)
+    );
+    fails_at_the_text_budget(|| ods(&zip_of(&[("content.xml", &content)])));
+
+    // The row limit is per table, but the budget spans every table.
+    let table = format!(
+        r#"<table:table><table:table-row table:number-rows-repeated="5000"><table:table-cell><text:p>{}</text:p></table:table-cell></table:table-row></table:table>"#,
+        "y".repeat(1 << 10)
+    );
+    let tables = format!(
+        "<office:spreadsheet>{}</office:spreadsheet>",
+        table.repeat(MAX_TEXT_BYTES / (MAX_ROWS_PER_SHEET << 10) + 1)
+    );
+    fails_at_the_text_budget(|| ods(&zip_of(&[("content.xml", &tables)])));
+}
+
+/// S1: each 23-byte `text:s` element expands to 1,024 spaces.
+#[test]
+fn odt_spaces_stop_at_the_text_budget() {
+    let spaces = format!(r#"<text:s text:c="{MAX_SPACES}"/>"#);
+    let content = format!(
+        "<text:p>{}</text:p>",
+        spaces.repeat(MAX_TEXT_BYTES / MAX_SPACES + 1)
+    );
+    fails_at_the_text_budget(|| odf_text(&zip_of(&[("content.xml", &content)])));
 }

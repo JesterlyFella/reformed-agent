@@ -33,7 +33,11 @@ pub(super) fn docx(data: &[u8]) -> Result<String, String> {
         .flat_map(|p| p.split('\n'))
         .map(str::to_owned)
         .collect();
-    joined(lines, "DOCX contains no extractable text")
+    joined(
+        lines,
+        "DOCX contains no extractable text",
+        &mut package.text,
+    )
 }
 
 pub(super) fn pptx(data: &[u8]) -> Result<String, String> {
@@ -59,5 +63,5 @@ pub(super) fn pptx(data: &[u8]) -> Result<String, String> {
         out.extend(paragraphs.into_iter().filter(|p| !p.trim().is_empty()));
         out.push(String::new());
     }
-    joined(out, "PPTX contains no extractable text")
+    joined(out, "PPTX contains no extractable text", &mut package.text)
 }

@@ -2,7 +2,7 @@
 
 use super::archive::{part_path, Package};
 use super::xml::{attr, walk_xml, Xml};
-use super::{joined, MAX_COLS, MAX_ROWS_PER_SHEET};
+use super::{joined, Budget, MAX_COLS, MAX_ROWS_PER_SHEET};
 
 /// One sheet cell as it is read: its column, type and texts.
 #[derive(Default)]
@@ -14,14 +14,18 @@ struct Cell {
 }
 
 impl Cell {
-    fn text(self, shared: &[String]) -> String {
+    /// The cell's text; a shared string is charged to `budget` before it is
+    /// copied, and left out once the budget is spent.
+    fn text(self, shared: &[String], budget: &mut Budget) -> String {
         match self.kind.as_str() {
             "s" => self
                 .value
                 .trim()
                 .parse::<usize>()
                 .ok()
-                .and_then(|i| shared.get(i).cloned())
+                .and_then(|i| shared.get(i))
+                .filter(|text| budget.take(text.len()))
+                .cloned()
                 .unwrap_or_default(),
             "inlineStr" => self.inline,
             "b" if matches!(self.value.trim(), "1" | "true" | "TRUE") => "TRUE".into(),
@@ -63,7 +67,12 @@ fn shared_strings(xml: &[u8]) -> Result<Vec<String>, String> {
 
 /// The rows of a worksheet part as tab-separated text, at most
 /// `MAX_ROWS_PER_SHEET` rows of `MAX_COLS` columns, trailing empty rows cut.
-pub(super) fn sheet_rows(xml: &[u8], part: &str, shared: &[String]) -> Result<Vec<String>, String> {
+pub(super) fn sheet_rows(
+    xml: &[u8],
+    part: &str,
+    shared: &[String],
+    budget: &mut Budget,
+) -> Result<Vec<String>, String> {
     let (mut rows, mut row, mut cell) = (Vec::<Vec<String>>::new(), Vec::new(), Cell::default());
     let (mut in_value, mut in_text, mut phonetic) = (0usize, 0usize, 0usize);
     walk_xml(xml, part, |node| match node {
@@ -81,7 +90,7 @@ pub(super) fn sheet_rows(xml: &[u8], part: &str, shared: &[String]) -> Result<Ve
             if row.len() <= col {
                 row.resize(col + 1, String::new());
             }
-            row[col] = std::mem::take(&mut cell).text(shared);
+            row[col] = std::mem::take(&mut cell).text(shared, budget);
         }
         Xml::Open("v", _) => in_value += 1,
         Xml::Close("v") => in_value -= 1,
@@ -102,12 +111,8 @@ pub(super) fn sheet_rows(xml: &[u8], part: &str, shared: &[String]) -> Result<Ve
     Ok(rows.iter().map(|row| row.join("\t")).collect())
 }
 
-pub(super) fn xlsx(data: &[u8]) -> Result<String, String> {
-    let mut package = Package::open(data, "XLSX")?;
-    let shared = match package.read("xl/sharedStrings.xml")? {
-        Some(xml) => shared_strings(&xml).unwrap_or_default(),
-        None => Vec::new(),
-    };
+/// The name and part of each visible sheet, in workbook order.
+fn visible_sheets(package: &mut Package<'_>) -> Result<Vec<(String, String)>, String> {
     let rels = package.relationships("xl/_rels/workbook.xml.rels")?;
     let mut sheets = Vec::new();
     let part = "xl/workbook.xml";
@@ -118,23 +123,27 @@ pub(super) fn xlsx(data: &[u8]) -> Result<String, String> {
                 Some("hidden" | "veryHidden")
             );
             let name = attr(tag, "name", false).unwrap_or_else(|| "Sheet".into());
-            sheets.push((name, attr(tag, "id", true).unwrap_or_default(), hidden));
+            let target = attr(tag, "id", true).and_then(|id| rels.get(&id).cloned());
+            let target = target.filter(|_| !hidden);
+            sheets.extend(target.map(|t| (name, part_path("xl", &t))));
         }
     })?;
+    Ok(sheets)
+}
+
+pub(super) fn xlsx(data: &[u8]) -> Result<String, String> {
+    let mut package = Package::open(data, "XLSX")?;
+    let shared = match package.read("xl/sharedStrings.xml")? {
+        Some(xml) => shared_strings(&xml).unwrap_or_default(),
+        None => Vec::new(),
+    };
     let mut out = Vec::new();
-    for (name, id, hidden) in sheets {
-        let Some(part) = rels
-            .get(&id)
-            .filter(|_| !hidden)
-            .map(|t| part_path("xl", t))
-        else {
-            continue;
-        };
+    for (name, part) in visible_sheets(&mut package)? {
         let Some(xml) = package.read(&part)? else {
             continue;
         };
         // A sheet that cannot be parsed is left out, as a hidden one is.
-        let Ok(rows) = sheet_rows(&xml, &part, &shared) else {
+        let Ok(rows) = sheet_rows(&xml, &part, &shared, &mut package.text) else {
             continue;
         };
         out.push(format!("# ── Sheet: {name} ──"));
@@ -144,5 +153,9 @@ pub(super) fn xlsx(data: &[u8]) -> Result<String, String> {
         out.extend(rows);
         out.push(String::new());
     }
-    joined(out, "XLSX has no visible sheets with content")
+    joined(
+        out,
+        "XLSX has no visible sheets with content",
+        &mut package.text,
+    )
 }

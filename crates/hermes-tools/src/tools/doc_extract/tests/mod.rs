@@ -4,6 +4,7 @@ use crate::tools::doc_extract::xml::{walk_xml, Xml};
 
 mod archive;
 mod epub;
+mod limits;
 mod notebook;
 mod ooxml;
 mod opendoc;

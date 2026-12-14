@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::joined;
+use super::{joined, Budget};
 
 /// Most characters of output kept per notebook code cell.
 pub(super) const MAX_OUTPUT_CHARS: usize = 20_000;
@@ -229,5 +229,9 @@ pub(super) fn notebook(data: &[u8]) -> Result<String, String> {
     for cell in cells {
         push_cell(&mut out, &mut counts, cell);
     }
-    joined(out, "Notebook contains no readable cells")
+    joined(
+        out,
+        "Notebook contains no readable cells",
+        &mut Budget::default(),
+    )
 }
