@@ -7,6 +7,7 @@
 //! and no new turn is recorded or sent over it.
 
 mod assess;
+mod platform;
 
 use std::fs;
 use std::fs::File;
@@ -164,20 +165,11 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    owner_only(&mut options);
+    platform::owner_only(&mut options);
     let mut file = options.open(path)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     written.inspect_err(|_| drop(fs::remove_file(path)))
 }
-
-#[cfg(unix)]
-fn owner_only(options: &mut OpenOptions) {
-    use std::os::unix::fs::OpenOptionsExt;
-    options.mode(0o600);
-}
-
-#[cfg(not(unix))]
-fn owner_only(_options: &mut OpenOptions) {}
 
 /// Removes the record only whilst it still holds `expected`; a replacement stays untouched.
 fn remove_if_same(path: &Path, expected: &[u8]) -> bool {

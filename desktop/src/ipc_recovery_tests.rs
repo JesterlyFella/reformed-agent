@@ -127,11 +127,7 @@ fn an_unconfirmed_turn_is_kept_for_the_next_connect() {
     let outcome: ConnectOutcome = invoke_ok(&webview, "connect_gateway", json!({}));
     let notice = outcome.recovery.expect("the recorded turn is reported");
     assert_eq!(notice.session_id.as_deref(), Some(SEEDED_SESSION));
-    assert!(
-        notice.message.contains("Could not confirm"),
-        "{}",
-        notice.message
-    );
+    assert!(notice.message.contains("Could not confirm"));
     invoke_raw(&webview, "dismiss_recovery", json!({}))
         .expect_err("an unconfirmed turn is never discarded");
     assert!(path.exists(), "the next connect asks again");
