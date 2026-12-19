@@ -167,8 +167,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     options.write(true).create_new(true);
     platform::owner_only(&mut options);
     let mut file = options.open(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    written.inspect_err(|_| drop(fs::remove_file(path)))
+    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 /// Removes the record only whilst it still holds `expected`; a replacement stays untouched.
@@ -246,8 +245,10 @@ impl TurnLedger {
             submission_id: submission_id.to_owned(),
             gateway_epoch: target.shared.then(|| epoch.to_owned()),
         };
-        let bytes = serde_json::to_vec(&record).map_err(|_| SAVE_ERROR.to_owned())?;
-        write_new(&target.path, &bytes).map_err(|_| SAVE_ERROR.to_owned())?;
+        let bytes = serde_json::to_vec(&record)
+            .map_err(io::Error::other)
+            .and_then(|bytes| write_new(&target.path, &bytes).map(|()| bytes))
+            .map_err(|_| SAVE_ERROR.to_owned())?;
         *held = Some(Held {
             target,
             bytes: Some(bytes),

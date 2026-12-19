@@ -29,7 +29,8 @@ pub fn resolve(home: &Path) -> Result<(SocketAddr, GatewayToken), String> {
 
 /// Returns the canonical home and its socket once both belong to the current user alone.
 fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let uid = current_uid().map_err(|err| err.to_string())?;
+    // An unreadable user ID matches no owner, so the checks below refuse.
+    let uid = current_uid().ok();
     let home = owned_home(home, uid)?;
     let socket = home.join("gateway.sock");
     let meta = std::fs::symlink_metadata(&socket)
@@ -39,7 +40,7 @@ fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
             "{PERMANENT}gateway.sock is not a local Unix socket"
         ));
     }
-    if meta.uid() != uid || meta.mode() & 0o077 != 0 {
+    if Some(meta.uid()) != uid || meta.mode() & 0o077 != 0 {
         return Err(format!(
             "{PERMANENT}refusing shared gateway socket not owned exclusively by current user"
         ));
@@ -48,7 +49,7 @@ fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Canonicalises `home` and requires a directory owned by `uid` that others cannot write.
-fn owned_home(home: &Path, uid: u32) -> Result<PathBuf, String> {
+fn owned_home(home: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
     let (canonical, meta) = std::fs::canonicalize(home)
         .and_then(|home| std::fs::metadata(&home).map(|meta| (home, meta)))
         .map_err(|err| format!("cannot resolve home {}: {err}", home.display()))?;
@@ -58,7 +59,7 @@ fn owned_home(home: &Path, uid: u32) -> Result<PathBuf, String> {
             canonical.display()
         ));
     }
-    if meta.uid() != uid || meta.mode() & 0o022 != 0 {
+    if Some(meta.uid()) != uid || meta.mode() & 0o022 != 0 {
         return Err(format!(
             "{PERMANENT}refusing shared gateway in a home writable by other users"
         ));

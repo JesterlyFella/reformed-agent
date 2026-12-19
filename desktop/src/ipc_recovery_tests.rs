@@ -131,4 +131,13 @@ fn an_unconfirmed_turn_is_kept_for_the_next_connect() {
     invoke_raw(&webview, "dismiss_recovery", json!({}))
         .expect_err("an unconfirmed turn is never discarded");
     assert!(path.exists(), "the next connect asks again");
+
+    fs::remove_file(&path).expect("remove record");
+    fs::create_dir(&path).expect("a folder in the record's place");
+    let outcome: ConnectOutcome = invoke_ok(&webview, "connect_gateway", json!({}));
+    let notice = outcome.recovery.expect("an unreadable record is reported");
+    assert!(notice.message.contains("Could not verify"));
+    invoke_raw(&webview, "dismiss_recovery", json!({}))
+        .expect_err("an unreadable record is never removed");
+    assert!(path.is_dir());
 }

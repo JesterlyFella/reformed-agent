@@ -165,6 +165,7 @@ fn only_the_recorded_turns_completion_retires_it() {
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
     ledger.complete(&complete("s-1", None));
+    ledger.dismiss().expect("nothing held dismisses");
     ledger
         .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
         .expect("records");
