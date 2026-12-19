@@ -1,5 +1,6 @@
 //! Reformed Agent Desktop (Tauri v2 shell) library modules and pre-window bootstrap.
 
+pub mod attach;
 pub mod cli;
 pub mod engine;
 pub mod gateway;

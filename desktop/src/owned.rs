@@ -12,7 +12,9 @@ use tauri::Runtime;
 use crate::engine::Clock;
 use crate::engine::Config;
 use crate::engine::EngineState;
+use crate::engine::Resolve;
 use crate::engine::Supervisor;
+use crate::engine::SystemClock;
 use crate::ipc;
 use crate::rpc::GatewayToken;
 use crate::sessions::ConnectOutcome;
@@ -91,8 +93,8 @@ impl OwnedGateway {
     }
 }
 
-/// Starts the owned child gateway during Tauri `setup` when running in owned mode without an
-/// explicit `--gateway-url` override.
+/// Starts the owned child gateway during Tauri `setup`, or with `--attach-gateway` attaches to
+/// the profile's shared gateway, unless an explicit `--gateway-url` override was given.
 pub fn start_owned_for_app<R: Runtime>(app: &AppHandle<R>) {
     start_owned_with_discovery(app, &mut Config::discover);
 }
@@ -102,12 +104,17 @@ pub(crate) fn start_owned_with_discovery<R: Runtime>(
     discover: &mut dyn FnMut(&Path) -> Result<Config, String>,
 ) {
     let state = app.state::<AppState>();
-    if !state.is_owned_mode() || state.gateway_status().endpoint.is_some() {
+    if state.gateway_status().endpoint.is_some() {
         return;
     }
     let Some(home) = state.home_dir() else {
         return;
     };
+    if !state.is_owned_mode() {
+        let resolve: Resolve = Arc::new(move || crate::attach::resolve(&home));
+        start_attached_with_clock(app, resolve, None);
+        return;
+    }
     match discover(&home) {
         Ok(config) => start_owned_with_config(app, config),
         Err(reason) => publish_if_active(app, "stopped", None, Some(reason)),
@@ -123,6 +130,28 @@ pub(crate) fn start_owned_with_clock<R: Runtime>(
     app: &AppHandle<R>,
     config: Config,
     clock: Option<Arc<dyn Clock>>,
+) {
+    start_supervised(app, |on_change| match clock {
+        Some(custom) => Supervisor::start_with_clock(config, custom, on_change),
+        None => Supervisor::start(config, on_change),
+    });
+}
+
+/// Attaches to the shared gateway `resolve` finds; closing the app never stops that gateway.
+pub(crate) fn start_attached_with_clock<R: Runtime>(
+    app: &AppHandle<R>,
+    resolve: Resolve,
+    clock: Option<Arc<dyn Clock>>,
+) {
+    let clock = clock.unwrap_or_else(|| Arc::new(SystemClock(std::time::Instant::now())));
+    start_supervised(app, |on_change| {
+        Supervisor::attach(resolve, clock, on_change)
+    });
+}
+
+fn start_supervised<R: Runtime>(
+    app: &AppHandle<R>,
+    start: impl FnOnce(Arc<dyn Fn(&EngineState) + Send + Sync>) -> Supervisor,
 ) {
     let previous = {
         let owned = app.state::<OwnedGateway>();
@@ -141,13 +170,9 @@ pub(crate) fn start_owned_with_clock<R: Runtime>(
     }
 
     let handle = app.clone();
-    let on_change = Arc::new(move |engine_state: &EngineState| {
+    let supervisor = start(Arc::new(move |engine_state: &EngineState| {
         handle_engine_state(&handle, engine_state);
-    });
-    let supervisor = match clock {
-        Some(custom) => Supervisor::start_with_clock(config, custom, on_change),
-        None => Supervisor::start(config, on_change),
-    };
+    }));
     let _ = app.state::<OwnedGateway>().install_supervisor(supervisor);
 }
 
@@ -189,17 +214,8 @@ fn handle_engine_state<R: Runtime>(app: &AppHandle<R>, engine_state: &EngineStat
                 publish_locked_status(app, "starting", None, Some(engine_state.message()));
                 None
             }
-            EngineState::Running(endpoint) => {
-                slot.active_run = endpoint.run;
-                slot.connected_gen = 0;
-                let url = format!("ws://{}/api/ws", endpoint.addr);
-                publish_locked_status(
-                    app,
-                    "connecting",
-                    Some(url.clone()),
-                    Some(engine_state.message()),
-                );
-                Some((url, endpoint.token.to_gateway_token(), endpoint.run))
+            EngineState::Running(_) | EngineState::Attached(_) => {
+                begin_connect(app, &mut slot, engine_state)
             }
             EngineState::Restarting { .. } => {
                 publish_locked_status(app, "restarting", None, Some(engine_state.message()));
@@ -217,6 +233,21 @@ fn handle_engine_state<R: Runtime>(app: &AppHandle<R>, engine_state: &EngineStat
             connect_owned_run(handle, url, token, run).await;
         });
     }
+}
+
+/// Records the ready gateway's run as active and publishes `connecting` before the dial.
+fn begin_connect<R: Runtime>(
+    app: &AppHandle<R>,
+    slot: &mut OwnedSlot,
+    engine_state: &EngineState,
+) -> Option<(String, GatewayToken, u64)> {
+    let (addr, token, run) = engine_state.dial_target()?;
+    slot.active_run = run;
+    slot.connected_gen = 0;
+    let url = format!("ws://{addr}/api/ws");
+    let detail = Some(engine_state.message());
+    publish_locked_status(app, "connecting", Some(url.clone()), detail);
+    Some((url, token, run))
 }
 
 /// Atomically verifies `run` is still active and records `generation` while the caller holds
@@ -372,3 +403,7 @@ mod tests;
 #[cfg(test)]
 #[path = "owned_race_tests.rs"]
 mod race_tests;
+
+#[cfg(test)]
+#[path = "owned_attach_tests.rs"]
+mod attach_tests;

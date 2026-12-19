@@ -111,7 +111,7 @@ fn wait_until_status(app: &tauri::App<MockRuntime>, pred: impl Fn(&GatewayStatus
 }
 
 #[test]
-fn start_owned_for_app_skips_attached_explicit_endpoint_and_missing_home() {
+fn start_owned_for_app_attaches_or_skips_explicit_endpoint_and_missing_home() {
     let temp = TempDir::new().expect("tempdir");
     let attached = build_app(AppState::with_home(
         true,
@@ -120,10 +120,12 @@ fn start_owned_for_app_skips_attached_explicit_endpoint_and_missing_home() {
         Some(temp.path().to_path_buf()),
     ));
     start_owned_for_app(attached.handle());
-    assert_eq!(
-        attached.state::<AppState>().gateway_status().state,
-        "standby"
+    let attaching = attached.state::<AppState>().gateway_status().state;
+    assert!(
+        matches!(attaching.as_str(), "starting" | "restarting"),
+        "{attaching}"
     );
+    shutdown(attached.handle());
 
     let explicit = build_app(AppState::with_home(
         false,
