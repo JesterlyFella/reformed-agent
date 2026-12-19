@@ -104,7 +104,8 @@ pub(crate) fn start_owned_with_discovery<R: Runtime>(
     discover: &mut dyn FnMut(&Path) -> Result<Config, String>,
 ) {
     let state = app.state::<AppState>();
-    if state.gateway_status().endpoint.is_some() {
+    // A smoke run (`--exit-after-first-frame`) neither starts nor attaches to a gateway.
+    if state.gateway_status().endpoint.is_some() || state.app_info().exit_after_first_frame {
         return;
     }
     let Some(home) = state.home_dir() else {

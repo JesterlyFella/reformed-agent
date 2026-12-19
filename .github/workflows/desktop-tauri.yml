@@ -115,6 +115,8 @@ jobs:
               }
             ' desktop-coverage.lcov
           fi
+          # The gate reads llvm-cov's per-file summary, which can miss a line the LCOV covers.
+          cargo llvm-cov report --manifest-path desktop/Cargo.toml --summary-only || true
       - name: Release build, glibc ceiling, smoke and telemetry
         shell: bash
         run: |

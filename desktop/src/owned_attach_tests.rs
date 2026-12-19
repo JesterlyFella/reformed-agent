@@ -95,3 +95,19 @@ fn a_refused_ticket_is_reported_and_retried_not_connected() {
     assert_ne!(app.state::<AppState>().gateway_status().state, "connected");
     shutdown(app.handle());
 }
+
+#[test]
+fn a_smoke_run_neither_attaches_nor_starts_a_gateway() {
+    let temp = TempDir::new().expect("tempdir");
+    for attach in [true, false] {
+        let app = build_app(AppState::with_home(
+            attach,
+            true,
+            None,
+            Some(temp.path().to_path_buf()),
+        ));
+        super::start_owned_for_app(app.handle());
+        assert_eq!(app.state::<AppState>().gateway_status().state, "standby");
+        assert!(with_owned_slot(&app, |slot| slot.supervisor.is_none()));
+    }
+}

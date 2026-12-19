@@ -102,7 +102,7 @@ pub fn resolve_local(
 
 fn identify(
     canonical_home: &Path,
-    query: impl Fn(&Value) -> Result<Value, String>,
+    query: &dyn Fn(&Value) -> Result<Value, String>,
 ) -> Result<(SocketAddr, String, String), String> {
     let status = query(&json!({"protocol": 1, "id": 1, "verb": "identify", "params": {}}))?;
     let identity = parse_status_reply(&status)?;
@@ -119,7 +119,7 @@ fn identify(
 }
 
 fn request_ticket(
-    query: impl Fn(&Value) -> Result<Value, String>,
+    query: &dyn Fn(&Value) -> Result<Value, String>,
     profile_id: &str,
     instance_id: &str,
 ) -> Result<GatewayToken, String> {
