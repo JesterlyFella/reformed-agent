@@ -366,14 +366,15 @@ function renderOnboardingBanner(status) {
 async function refreshRecoveryNotice(command = "recovery_notice") {
   const view = await invokeCommand(command, {}).catch(() => null);
   const section = document.getElementById("recovery-notice");
-  if (!view || !section) return;
+  const dismissBtn = document.getElementById("recovery-dismiss-btn");
+  if (!view || !section || !dismissBtn) return;
   section.querySelectorAll("p").forEach((line, index) => {
     const text = view.lines[index] || "";
     if (line.textContent !== text) line.textContent = text;
     line.hidden = !text;
   });
   section.hidden = view.lines.length === 0;
-  document.getElementById("recovery-dismiss-btn").hidden = !view.dismissible;
+  dismissBtn.hidden = !view.dismissible;
 }
 
 async function dismissOnboardingBanner() {
