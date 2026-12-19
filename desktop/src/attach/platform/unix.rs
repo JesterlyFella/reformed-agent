@@ -23,14 +23,13 @@ const MAX_LINE: u64 = 64 << 10;
 
 /// Finds the gateway serving `home` over its control socket and mints a fresh one-use ticket.
 pub fn resolve(home: &Path) -> Result<(SocketAddr, GatewayToken), String> {
-    let (home, socket) = checked_socket(home)?;
-    resolve_local(&home, |payload| query(&socket, payload))
+    let uid = current_uid().map_err(|err| format!("cannot read the current user ID: {err}"))?;
+    let (home, socket) = checked_socket(home, uid)?;
+    resolve_local(&home, |payload| query(&socket, uid, payload))
 }
 
-/// Returns the canonical home and its socket once both belong to the current user alone.
-fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
-    // An unreadable user ID matches no owner, so the checks below refuse.
-    let uid = current_uid().ok();
+/// Returns the canonical home and its socket once both belong to `uid` alone.
+fn checked_socket(home: &Path, uid: u32) -> Result<(PathBuf, PathBuf), String> {
     let home = owned_home(home, uid)?;
     let socket = home.join("gateway.sock");
     let meta = std::fs::symlink_metadata(&socket)
@@ -40,7 +39,7 @@ fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
             "{PERMANENT}gateway.sock is not a local Unix socket"
         ));
     }
-    if Some(meta.uid()) != uid || meta.mode() & 0o077 != 0 {
+    if !owned_by(&meta, uid, 0o077) {
         return Err(format!(
             "{PERMANENT}refusing shared gateway socket not owned exclusively by current user"
         ));
@@ -49,7 +48,7 @@ fn checked_socket(home: &Path) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// Canonicalises `home` and requires a directory owned by `uid` that others cannot write.
-fn owned_home(home: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
+fn owned_home(home: &Path, uid: u32) -> Result<PathBuf, String> {
     let (canonical, meta) = std::fs::canonicalize(home)
         .and_then(|home| std::fs::metadata(&home).map(|meta| (home, meta)))
         .map_err(|err| format!("cannot resolve home {}: {err}", home.display()))?;
@@ -59,7 +58,7 @@ fn owned_home(home: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
             canonical.display()
         ));
     }
-    if Some(meta.uid()) != uid || meta.mode() & 0o022 != 0 {
+    if !owned_by(&meta, uid, 0o022) {
         return Err(format!(
             "{PERMANENT}refusing shared gateway in a home writable by other users"
         ));
@@ -67,19 +66,40 @@ fn owned_home(home: &Path, uid: Option<u32>) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
-/// The real user ID, read without `unsafe` as the peer credential of a local socket pair.
+/// Whether `meta` belongs to `uid` with none of the `forbidden` mode bits set.
+fn owned_by(meta: &std::fs::Metadata, uid: u32, forbidden: u32) -> bool {
+    meta.uid() == uid && meta.mode() & forbidden == 0
+}
+
+/// This process's effective user ID, read without `unsafe` as the peer credential of a local
+/// socket pair.
 fn current_uid() -> std::io::Result<u32> {
+    let (ours, _theirs) = UnixStream::pair()?;
+    peer_uid(&ours)
+}
+
+/// The effective user ID of the process at the other end of `stream`, which stays blocking.
+fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_io()
         .build()?;
-    let (ours, _theirs) = runtime.block_on(async { tokio::net::UnixStream::pair() })?;
-    Ok(ours.peer_cred()?.uid())
+    let _entered = runtime.enter();
+    let peer = stream.try_clone()?;
+    peer.set_nonblocking(true)?;
+    let uid = tokio::net::UnixStream::from_std(peer)?.peer_cred()?.uid();
+    stream.set_nonblocking(false)?;
+    Ok(uid)
 }
 
-/// One newline-framed request and its reply, read up to `MAX_LINE` bytes.
-fn query(socket: &Path, payload: &Value) -> Result<Value, String> {
+/// One newline-framed request to a socket served by `uid`, and its reply, read up to
+/// `MAX_LINE` bytes. The path is checked before connecting, so the peer is checked after.
+fn query(socket: &Path, uid: u32, payload: &Value) -> Result<Value, String> {
     let stream = UnixStream::connect(socket)
         .map_err(|err| format!("cannot connect to gateway.sock: {err}"))?;
+    let peer = peer_uid(&stream).map_err(|err| format!("cannot verify gateway.sock: {err}"))?;
+    if peer != uid {
+        return Err(format!("{PERMANENT}gateway.sock is served by another user"));
+    }
     let _ = stream.set_read_timeout(Some(CONTROL_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONTROL_TIMEOUT));
     let mut raw = Vec::new();

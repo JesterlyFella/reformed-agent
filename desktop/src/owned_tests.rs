@@ -56,7 +56,7 @@ use super::start_owned_with_config;
 use super::start_owned_with_discovery;
 use super::try_claim_run_generation;
 
-type StatusLog = Arc<Mutex<Vec<GatewayStatus>>>;
+pub(super) type StatusLog = Arc<Mutex<Vec<GatewayStatus>>>;
 type OutcomeLog = Arc<Mutex<Vec<ConnectOutcome>>>;
 
 pub(super) fn build_app(state: AppState) -> tauri::App<MockRuntime> {
@@ -76,7 +76,7 @@ fn port_from_ws_url(url: &str) -> u16 {
         .expect("port must exist")
 }
 
-fn collect_owned_events(app: &tauri::App<MockRuntime>) -> (StatusLog, OutcomeLog) {
+pub(super) fn collect_owned_events(app: &tauri::App<MockRuntime>) -> (StatusLog, OutcomeLog) {
     let statuses = Arc::new(Mutex::new(Vec::<GatewayStatus>::new()));
     let status_sink = Arc::clone(&statuses);
     app.handle().listen(GATEWAY_STATUS_EVENT, move |evt| {

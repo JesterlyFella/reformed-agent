@@ -149,6 +149,20 @@ fn terminal_receipts_settle_only_on_the_recording_gateway() {
     assert_eq!(outcome_of(&shared, open), Outcome::Unknown);
     let elsewhere = snapshot(json!([]), receipt("terminal", Some("completed"), None));
     assert_eq!(outcome_of(&record(None), elsewhere), Outcome::Unknown);
+    let still_pending = snapshot(
+        json!([admission("started")]),
+        receipt("terminal", Some("completed"), None),
+    );
+    assert!(
+        matches!(
+            outcome_of(&shared, still_pending),
+            Outcome::Interrupted {
+                running: Some(_),
+                ..
+            }
+        ),
+        "a pending admission outweighs a terminal receipt"
+    );
     assert_eq!(
         outcome_of(&shared, snapshot(json!([]), Value::Null)),
         Outcome::Unknown
@@ -233,17 +247,12 @@ fn oversized_gateway_text_is_bounded_before_display() {
     assert_eq!(prompt.len(), MAX_INPUT_BYTES);
     let streamed = running.and_then(|run| run.streamed).expect("streamed text");
     assert_eq!(streamed.len(), MAX_INPUT_BYTES);
-}
 
-#[test]
-fn outcome_flags_drive_retirement_and_trust() {
-    assert!(Outcome::Settled.is_settled());
-    assert!(Outcome::Unsaved(None).is_settled());
-    assert!(Outcome::Failed.is_settled());
-    assert!(!Outcome::Unknown.is_settled());
-    assert!(Outcome::Unconfirmed.is_unverified());
-    assert!(Outcome::Unreadable.is_unverified());
-    assert!(!Outcome::Unknown.is_unverified());
-    assert_eq!(Outcome::Unknown.running_admission(), None);
-    assert_eq!(interrupted(None).running_admission(), None);
+    let mut unsaved = receipt("terminal", Some("completed"), Some("reply_not_saved"));
+    unsaved["unsaved_reply"] = json!(huge);
+    let reply = snapshot(json!([]), unsaved);
+    let Outcome::Unsaved(Some(kept)) = outcome_of(&record(Some(EPOCH)), reply) else {
+        panic!("an unsaved reply is kept");
+    };
+    assert_eq!(kept.len(), MAX_INPUT_BYTES);
 }

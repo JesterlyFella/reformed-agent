@@ -4,13 +4,16 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
+use crate::engine::Clock;
 use crate::engine::EngineState;
+use crate::engine::Event;
 use crate::engine::Resolve;
 use crate::engine::Supervisor;
 use crate::engine::launch_tests::FastClock;
@@ -162,4 +165,42 @@ fn only_ready_states_have_a_dial_target() {
     assert_eq!(attached.dial_target(), Some((loopback(), ticket(3), 3)));
     assert_eq!(attached.message(), "Found the shared gateway");
     assert_eq!(EngineState::Starting.dial_target(), None);
+}
+
+/// A clock on which every attempt lasts long enough to count as stable.
+#[derive(Default)]
+struct SteadyClock {
+    ticks: AtomicU64,
+    waits: Mutex<Vec<Duration>>,
+}
+
+impl Clock for SteadyClock {
+    fn now(&self) -> Duration {
+        Duration::from_secs(60 * self.ticks.fetch_add(1, Ordering::SeqCst))
+    }
+
+    fn wait(&self, _events: &Receiver<Event>, delay: Duration) -> Option<Event> {
+        self.waits.lock().expect("waits").push(delay);
+        None
+    }
+}
+
+#[test]
+fn an_attempt_that_lasted_resets_the_backoff() {
+    let (resolve, _calls) = counted(|n| match n {
+        1..=3 => Err("cannot connect to gateway.sock".to_owned()),
+        _ => Err("permanent: stop".to_owned()),
+    });
+    let clock = Arc::new(SteadyClock::default());
+    let (tx, rx) = channel();
+    let _sup = Supervisor::attach(
+        resolve,
+        clock.clone(),
+        Arc::new(move |state: &EngineState| {
+            let _ = tx.send(state.clone());
+        }),
+    );
+    assert_eq!(stopped_reason(&rx), "stop");
+    let waits = clock.waits.lock().expect("waits").clone();
+    assert_eq!(waits, [Duration::from_secs(1); 3]);
 }

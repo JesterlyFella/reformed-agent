@@ -11,7 +11,6 @@ use tauri::Runtime;
 
 use crate::gateway::GatewayStatus;
 use crate::onboarding::OnboardingStatus;
-use crate::recovery::RecoveryNotice;
 use crate::recovery::TurnLedger;
 use crate::rpc;
 use crate::rpc::RpcClient;
@@ -31,7 +30,6 @@ struct HydratedGateway {
     setup: Option<(bool, String, bool)>,
     page: SessionListPage,
     active_session: Option<SessionHistory>,
-    recovery: Option<RecoveryNotice>,
 }
 
 pub(super) async fn connect_gateway_core<R: Runtime>(
@@ -72,7 +70,6 @@ pub(super) async fn connect_gateway_core<R: Runtime>(
             next_offset: hydrated.page.next_offset,
             active_session: hydrated.active_session,
             onboarding,
-            recovery: hydrated.recovery,
         },
     )))
 }
@@ -109,8 +106,7 @@ async fn hydrate_candidate<R: Runtime>(
     Ok(HydratedGateway {
         setup,
         page,
-        active_session: recovered.history.or(latest),
-        recovery: recovered.notice,
+        active_session: recovered.or(latest),
     })
 }
 

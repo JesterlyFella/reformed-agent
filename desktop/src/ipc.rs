@@ -26,6 +26,7 @@ use crate::markdown;
 use crate::markdown::MAX_INPUT_BYTES;
 use crate::markdown::RenderedMarkdown;
 use crate::onboarding::OnboardingStatus;
+use crate::recovery::RecoveryView;
 use crate::recovery::TurnLedger;
 use crate::rpc;
 use crate::rpc::RpcClient;
@@ -47,6 +48,8 @@ use crate::state::ThemePreference;
 
 #[path = "ipc_connect.rs"]
 mod connect;
+
+const ATTACH_MANAGED: &str = "Attach mode connects to the shared gateway on its own.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -150,6 +153,10 @@ pub async fn connect_gateway<R: Runtime>(
     app: AppHandle<R>,
     url: Option<String>,
 ) -> Result<ConnectOutcome, String> {
+    // The attach loop's endpoint takes one-use tickets, never the profile's long-lived token.
+    if crate::owned::attach_loop_active(&app) {
+        return Err(ATTACH_MANAGED.to_owned());
+    }
     connect_gateway_with_credential(app, url, None)
         .await
         .map(|(_, outcome)| outcome)
@@ -237,10 +244,20 @@ pub async fn send_message<R: Runtime>(
     Ok(sessions::parse_submit_ack(sid, submission_id, &reply))
 }
 
-/// Dismisses the recovered-turn notice, removing its record unless the turn may still finish.
+/// Returns the recovered-turn notice as the window shows it.
 #[tauri::command]
-pub fn dismiss_recovery(ledger: State<'_, TurnLedger>) -> Result<(), String> {
-    ledger.dismiss()
+pub fn recovery_notice(ledger: State<'_, TurnLedger>) -> RecoveryView {
+    ledger.view()
+}
+
+/// Dismisses the recovered-turn notice, removing its record unless the turn may still finish,
+/// and returns what still shows, with the reason when the record stays.
+#[tauri::command]
+pub fn dismiss_recovery(ledger: State<'_, TurnLedger>) -> RecoveryView {
+    let failed = ledger.dismiss().err();
+    let mut view = ledger.view();
+    view.lines.extend(failed);
+    view
 }
 
 /// Requests interruption (`session.interrupt`) of the active turn for `session_id`.
@@ -380,6 +397,7 @@ fn dispatch_sync_command<R: Runtime>(invoke: Invoke<R>) -> bool {
         first_frame_ready,
         onboarding_status,
         dismiss_onboarding,
+        recovery_notice,
         dismiss_recovery,
     ];
     handler(invoke)

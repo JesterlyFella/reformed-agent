@@ -98,7 +98,6 @@ const appState = {
   gatewayEventEpoch: 0,
   onboardingEpoch: 0,
   onboarding: { visible: false, blocking: false, reason: "ready" },
-  recovery: null,
   sessions: [],
   sessionsNextOffset: null,
   sessionsLoadingMore: false,
@@ -363,46 +362,18 @@ function renderOnboardingBanner(status) {
   banner.hidden = !status.visible;
 }
 
-function setOptionalText(id, text) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.textContent = text;
-  el.hidden = !text;
-}
-
-function renderRecoveryNotice(notice) {
-  const valid = Boolean(notice && typeof notice === "object" && typeof notice.message === "string");
-  appState.recovery = valid ? notice : null;
+// Rust builds the notice's lines and says whether Dismiss can clear it; both commands return it.
+async function refreshRecoveryNotice(command = "recovery_notice") {
+  const view = await invokeCommand(command, {}).catch(() => null);
   const section = document.getElementById("recovery-notice");
-  if (!section) return;
-  section.hidden = !valid;
-  if (!valid) return;
-  setOptionalText("recovery-message", notice.message);
-  setOptionalText(
-    "recovery-prompt",
-    typeof notice.prompt === "string" && notice.prompt ? `Your message: ${notice.prompt}` : "",
-  );
-  setOptionalText(
-    "recovery-reply",
-    typeof notice.reply === "string" && notice.reply ? `Reply: ${notice.reply}` : "",
-  );
-  announce(notice.message);
-}
-
-async function dismissRecoveryNotice() {
-  if (!appState.recovery) {
-    return;
-  }
-  if (appState.tauriAvailable) {
-    try {
-      await invokeCommand("dismiss_recovery", {});
-    } catch (err) {
-      announce(`Could not dismiss notice: ${String(err)}`);
-      return;
-    }
-  }
-  renderRecoveryNotice(null);
-  announce("Previous turn notice dismissed.");
+  if (!view || !section) return;
+  section.querySelectorAll("p").forEach((line, index) => {
+    const text = view.lines[index] || "";
+    if (line.textContent !== text) line.textContent = text;
+    line.hidden = !text;
+  });
+  section.hidden = view.lines.length === 0;
+  document.getElementById("recovery-dismiss-btn").hidden = !view.dismissible;
 }
 
 async function dismissOnboardingBanner() {
@@ -696,6 +667,7 @@ function applyMessageStreamEvent(event, options = {}) {
       break;
     }
     case "message_complete": {
+      void refreshRecoveryNotice();
       const target = getOrCreateAssistantMessage(
         event.message_id,
         event.status || "complete"
@@ -1008,6 +980,7 @@ async function handleSendMessage(event) {
     }
   } finally {
     if (sendBtn) sendBtn.disabled = Boolean(appState.pendingSend);
+    void refreshRecoveryNotice();
   }
 }
 
@@ -1064,7 +1037,7 @@ function applyConnectOutcome(outcome) {
   appState.sessions = Array.isArray(outcome.sessions) ? outcome.sessions : [];
   appState.sessionsNextOffset = normalizeNextOffset(outcome.next_offset);
   applySessionHistory(outcome.active_session || null);
-  renderRecoveryNotice(outcome.recovery || null);
+  void refreshRecoveryNotice();
   const statusBadge = document.getElementById("header-status");
   setBadge(statusBadge, "Connected", "badge-ok");
 }
@@ -1330,12 +1303,9 @@ function wireEvents() {
   if (obAboutBtn) {
     obAboutBtn.addEventListener("click", () => switchView("about"));
   }
-  const recoveryDismissBtn = document.getElementById("recovery-dismiss-btn");
-  if (recoveryDismissBtn) {
-    recoveryDismissBtn.addEventListener("click", () => {
-      void dismissRecoveryNotice();
-    });
-  }
+  document.getElementById("recovery-dismiss-btn")?.addEventListener("click", () => {
+    void refreshRecoveryNotice("dismiss_recovery");
+  });
   const obDismissBtn = document.getElementById("onboarding-dismiss-btn");
   if (obDismissBtn) {
     obDismissBtn.addEventListener("click", () => {
@@ -1487,6 +1457,7 @@ async function bootstrap() {
       if (gwStatus.state === "connected") {
         appState.gatewayConnected = true;
         updateStreamingControls(false);
+        void refreshRecoveryNotice();
         await refreshSessions();
         if (
           appState.gatewayConnected &&

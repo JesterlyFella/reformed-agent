@@ -15,6 +15,9 @@ use serde_json::Value;
 use serde_json::json;
 use tempfile::TempDir;
 
+use super::checked_socket;
+use super::current_uid;
+use super::query;
 use super::resolve;
 use crate::rpc::GatewayToken;
 
@@ -160,7 +163,14 @@ fn a_regular_file_or_link_named_gateway_sock_is_refused() {
 #[test]
 fn malformed_and_oversized_replies_are_errors_not_panics() {
     let malformed = Err("malformed control socket reply".to_owned());
-    for reply in [b"not json\n".to_vec(), vec![b'['; 70 << 10], Vec::new()] {
+    // Valid JSON past the bound is cut short, so it never parses.
+    let oversized = line(&json!({ "pad": "x".repeat(70 << 10) }));
+    for reply in [
+        b"not json\n".to_vec(),
+        vec![b'['; 70 << 10],
+        oversized,
+        Vec::new(),
+    ] {
         let (_temp, home, listener) = home_with_socket(0o600);
         let server = serve(listener, vec![reply]);
         assert_eq!(resolve(&home).map(|_| ()), malformed);
@@ -184,4 +194,31 @@ fn a_gateway_that_never_answers_times_out() {
     );
     release.send(()).expect("release");
     server.join().expect("server");
+}
+
+#[test]
+fn group_or_other_access_and_another_owner_are_refused() {
+    let uid = current_uid().expect("user ID");
+    let (_temp, home, _listener) = home_with_socket(0o660);
+    let refused = |what: &str| Err::<(), _>(format!("permanent: refusing shared gateway {what}"));
+    let checked = |uid| checked_socket(&home, uid).map(|_| ());
+    let socket = "socket not owned exclusively by current user";
+    assert_eq!(checked(uid), refused(socket));
+    chmod(&home.join("gateway.sock"), 0o600);
+    assert_eq!(checked(uid), Ok(()));
+
+    let writable = "in a home writable by other users";
+    assert_eq!(checked(uid + 1), refused(writable));
+    chmod(&home, 0o707);
+    assert_eq!(checked(uid), refused(writable));
+}
+
+#[test]
+fn a_socket_served_by_another_user_is_refused_after_connecting() {
+    let uid = current_uid().expect("user ID");
+    let (_temp, home, _listener) = home_with_socket(0o600);
+    assert_eq!(
+        query(&home.join("gateway.sock"), uid + 1, &json!({})),
+        Err("permanent: gateway.sock is served by another user".to_owned())
+    );
 }

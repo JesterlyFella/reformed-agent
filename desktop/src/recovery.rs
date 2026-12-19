@@ -44,33 +44,45 @@ const READ_ERROR: &str = "Could not verify the previous turn. A tool may already
 const RESUME_ERROR: &str = "Could not confirm the previous session. A tool may already have \
                             run. Reconnect to check again.";
 const UNKNOWN: &str = "Delivery unknown. A tool may already have run.";
-const CLOSED: &str = "The window closed during this turn. A tool may already have run.";
+const INTERRUPTED: &str = "The previous turn was interrupted. A tool may already have run.";
 const FAILED: &str = "The previous turn failed. A tool may already have run.";
 const UNSAVED: &str = "The previous turn finished, but its reply was not saved.";
 const SAVE_ERROR: &str = "Could not record the turn. Check the profile folder before sending.";
 const HELD_ERROR: &str =
     "Wait for the previous turn to finish, or dismiss its notice, before sending another.";
+const WAITING: &str = "Sending resumes when the previous turn finishes.";
+const KEPT: &str = "Sending waits whilst this turn's record exists: ";
 
-/// What the window shows about a recorded turn after connecting.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RecoveryNotice {
-    pub session_id: Option<String>,
-    pub message: String,
-    /// The interrupted prompt as the gateway holds it, for display only.
-    pub prompt: Option<String>,
-    /// The reply streamed so far, or a finished reply the gateway could not save.
-    pub reply: Option<String>,
-    /// The turn still runs on this gateway and streams into `session_id`.
-    pub running: bool,
-    /// The record stays until this notice is dismissed or the running turn finishes.
-    pub held: bool,
+/// The recovery notice as the window shows it, and whether Dismiss can clear it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryView {
+    pub lines: Vec<String>,
+    pub dismissible: bool,
 }
 
-/// A recovered notice and, for a running turn, the history its events stream into.
-#[derive(Debug, Default)]
-pub(crate) struct Recovered {
-    pub(crate) notice: Option<RecoveryNotice>,
-    pub(crate) history: Option<SessionHistory>,
+/// What the gateway reported about a recorded turn, kept until the user dismisses it.
+#[derive(Debug)]
+struct RecoveryNotice {
+    message: &'static str,
+    /// The interrupted prompt as the gateway holds it, for display only.
+    prompt: Option<String>,
+    /// The reply streamed so far, or a finished reply the gateway could not save.
+    reply: Option<String>,
+}
+
+impl RecoveryNotice {
+    fn lines(&self) -> Vec<String> {
+        let labelled = |label: &str, text: Option<&str>| {
+            text.filter(|text| !text.is_empty())
+                .map(|text| format!("{label}{text}"))
+        };
+        let prompt = labelled("Your message: ", self.prompt.as_deref());
+        let reply = labelled("Reply: ", self.reply.as_deref());
+        [Some(self.message.to_owned()), prompt, reply]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,7 +148,7 @@ enum Saved {
 fn read_saved(target: &Target) -> Saved {
     let bytes = match fs::symlink_metadata(&target.path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Saved::Absent,
-        Ok(meta) if is_small_file(&meta) => read_bounded(&target.path),
+        Ok(meta) if meta.is_file() => read_bounded(&target.path),
         _ => None,
     };
     let Some(bytes) = bytes else {
@@ -148,10 +160,6 @@ fn read_saved(target: &Target) -> Saved {
     }
 }
 
-fn is_small_file(meta: &fs::Metadata) -> bool {
-    meta.is_file() && meta.len() <= MAX_RECORD_BYTES
-}
-
 fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     let file = File::open(path).ok()?;
@@ -161,13 +169,15 @@ fn read_bounded(path: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= MAX_RECORD_BYTES).then_some(bytes)
 }
 
-/// Creates the record without replacing anything already at `path`.
+/// Creates the record without replacing anything already at `path`; a failed write removes the
+/// partial file it created, so it never blocks the next turn.
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     platform::owner_only(&mut options);
     let mut file = options.open(path)?;
-    file.write_all(bytes).and_then(|()| file.sync_all())
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    written.inspect_err(|_| drop(fs::remove_file(path)))
 }
 
 /// Removes the record only whilst it still holds `expected`; a replacement stays untouched.
@@ -191,6 +201,8 @@ struct Held {
     /// The turn may still finish on a connection; its completion retires the record.
     live: bool,
     admission_id: Option<String>,
+    /// The last admission that completed in this session before `admission_id` was known.
+    completed: Option<String>,
 }
 
 /// Clears the held record. A record that changed on disk stays held, so nothing is sent over it.
@@ -214,6 +226,9 @@ fn retire(held: &mut Option<Held>) {
 #[derive(Debug, Default)]
 pub struct TurnLedger {
     held: Mutex<Option<Held>>,
+    /// Kept until dismissed, so a page that loads after the connect still shows it. Always
+    /// locked after `held`.
+    notice: Mutex<Option<RecoveryNotice>>,
 }
 
 impl TurnLedger {
@@ -221,6 +236,33 @@ impl TurnLedger {
         self.held
             .lock()
             .expect("turn ledger lock should not be poisoned")
+    }
+
+    fn shown(&self) -> MutexGuard<'_, Option<RecoveryNotice>> {
+        self.notice
+            .lock()
+            .expect("recovery notice lock should not be poisoned")
+    }
+
+    /// The notice's lines, and why sending waits whilst a record is held.
+    pub(crate) fn view(&self) -> RecoveryView {
+        let held = self.lock();
+        let mut lines = self
+            .shown()
+            .as_ref()
+            .map_or_else(Vec::new, RecoveryNotice::lines);
+        let dismissible = match held.as_ref() {
+            Some(turn) if turn.live => {
+                lines.push(WAITING.to_owned());
+                false
+            }
+            Some(turn) => {
+                lines.push(format!("{KEPT}{}", turn.target.path.display()));
+                turn.bytes.is_some()
+            }
+            None => !lines.is_empty(),
+        };
+        RecoveryView { lines, dismissible }
     }
 
     /// Records a turn before `prompt.submit`. Refuses whilst another turn is held, and never
@@ -255,12 +297,14 @@ impl TurnLedger {
             session_id: Some(session_id.to_owned()),
             live: true,
             admission_id: None,
+            completed: None,
         });
         Ok(())
     }
 
-    /// Applies the `prompt.submit` reply. A refusal or a finished turn retires the record; any
-    /// other failure leaves the outcome unknown, so the record stays.
+    /// Applies the `prompt.submit` reply. A refusal or a finished turn retires the record, as does
+    /// an acknowledgement naming an admission that already completed; any other failure leaves
+    /// the outcome unknown, so the record stays.
     pub(crate) fn settle_submit(&self, reply: &Result<Value, RpcError>) {
         let mut held = self.lock();
         let Some(turn) = held.as_mut().filter(|turn| turn.live) else {
@@ -269,7 +313,7 @@ impl TurnLedger {
         let settled = match reply {
             Ok(ack) if ack["status"] != "terminal" => {
                 turn.admission_id = ack["admission_id"].as_str().map(str::to_owned);
-                false
+                turn.admission_id.is_some() && turn.admission_id == turn.completed
             }
             Ok(_) | Err(RpcError::Rpc { .. }) => true,
             Err(_) => false,
@@ -279,18 +323,26 @@ impl TurnLedger {
         }
     }
 
-    /// Retires the record when its turn's `message.complete` arrives.
+    /// Retires the record when its turn's `message.complete` arrives. Before the acknowledgement
+    /// names the turn's admission, a completion is only remembered: on a shared gateway it may
+    /// be another client's turn in the same session.
     pub(crate) fn complete(&self, note: &GatewayNotification) {
         let mut held = self.lock();
-        let finished = held.as_ref().is_some_and(|turn| {
-            turn.live
-                && turn.session_id.as_deref() == note.session_id.as_deref()
-                && turn
-                    .admission_id
-                    .as_deref()
-                    .zip(sessions::explicit_message_id(note))
-                    .is_none_or(|(ours, theirs)| ours == theirs)
-        });
+        let session = note.session_id.as_deref();
+        let Some(turn) = held
+            .as_mut()
+            .filter(|turn| turn.live && turn.session_id.as_deref() == session)
+        else {
+            return;
+        };
+        let finished = match (&turn.admission_id, sessions::explicit_message_id(note)) {
+            (Some(ours), Some(theirs)) => *ours == theirs,
+            (None, Some(theirs)) => {
+                turn.completed = Some(theirs);
+                false
+            }
+            (_, None) => true,
+        };
         if finished {
             retire(&mut held);
         }
@@ -300,24 +352,29 @@ impl TurnLedger {
     /// this window cannot verify stays until the profile is checked.
     pub(crate) fn dismiss(&self) -> Result<(), String> {
         let mut held = self.lock();
-        match held.as_ref() {
-            None => return Ok(()),
-            Some(turn) if turn.live => return Ok(()),
-            Some(turn) if turn.bytes.is_none() => return Err(READ_ERROR.to_owned()),
-            Some(_) => retire(&mut held),
+        if held.as_ref().is_some_and(|turn| turn.live) {
+            return Ok(());
         }
-        held.as_ref().map_or(Ok(()), |_| Err(READ_ERROR.to_owned()))
+        retire(&mut held);
+        if held.is_some() {
+            return Err(READ_ERROR.to_owned());
+        }
+        *self.shown() = None;
+        Ok(())
     }
 
-    /// Asks the gateway about a recorded turn after connecting, without sending it again.
-    pub(crate) async fn recover(&self, state: &AppState, client: &RpcClient) -> Recovered {
-        let Some(target) = Target::for_state(state) else {
-            return Recovered::default();
-        };
+    /// Asks the gateway about a recorded turn after connecting, without sending it again, and
+    /// returns the history a still-running turn streams into.
+    pub(crate) async fn recover(
+        &self,
+        state: &AppState,
+        client: &RpcClient,
+    ) -> Option<SessionHistory> {
+        let target = Target::for_state(state)?;
         let (record, bytes) = match read_saved(&target) {
             Saved::Absent => {
                 *self.lock() = None;
-                return Recovered::default();
+                return None;
             }
             Saved::Valid { record, bytes } => (record, bytes),
             Saved::Invalid { bytes } => {
@@ -342,61 +399,55 @@ impl TurnLedger {
         bytes: Option<Vec<u8>>,
         session_id: Option<String>,
         (outcome, history): (Outcome, Option<SessionHistory>),
-    ) -> Recovered {
+    ) -> Option<SessionHistory> {
         let admission_id = outcome.running_admission();
         let turn = Held {
             target,
             bytes: bytes.filter(|_| !outcome.is_unverified()),
-            session_id: session_id.clone(),
+            session_id,
             live: admission_id.is_some(),
             admission_id,
+            completed: None,
         };
         let mut held = self.lock();
         *held = Some(turn);
         if outcome.is_settled() {
             retire(&mut held);
         }
-        drop(held);
-        Recovered {
-            notice: notice_for(outcome, session_id),
-            history,
+        if let Some(notice) = notice_for(outcome) {
+            *self.shown() = Some(notice);
         }
+        history
     }
 }
 
-/// The fixed message for an outcome and whether its record stays held; `None` shows nothing.
-fn wording(outcome: &Outcome) -> Option<(&'static str, bool)> {
+/// The fixed message for an outcome; `None` shows nothing.
+fn wording(outcome: &Outcome) -> Option<&'static str> {
     match outcome {
         Outcome::Settled => None,
-        Outcome::Unsaved(_) => Some((UNSAVED, false)),
-        Outcome::Failed => Some((FAILED, false)),
-        Outcome::Interrupted { .. } => Some((CLOSED, true)),
-        Outcome::Unknown => Some((UNKNOWN, true)),
-        Outcome::Unconfirmed => Some((RESUME_ERROR, true)),
-        Outcome::Unreadable => Some((READ_ERROR, true)),
+        Outcome::Unsaved(_) => Some(UNSAVED),
+        Outcome::Failed => Some(FAILED),
+        Outcome::Interrupted { .. } => Some(INTERRUPTED),
+        Outcome::Unknown => Some(UNKNOWN),
+        Outcome::Unconfirmed => Some(RESUME_ERROR),
+        Outcome::Unreadable => Some(READ_ERROR),
     }
 }
 
-fn notice_for(outcome: Outcome, session_id: Option<String>) -> Option<RecoveryNotice> {
-    let (message, held) = wording(&outcome)?;
-    let mut notice = RecoveryNotice {
-        session_id,
-        message: message.to_owned(),
-        prompt: None,
-        reply: None,
-        running: false,
-        held,
-    };
-    match outcome {
-        Outcome::Unsaved(reply) => notice.reply = reply,
+fn notice_for(outcome: Outcome) -> Option<RecoveryNotice> {
+    let message = wording(&outcome)?;
+    let (prompt, reply) = match outcome {
+        Outcome::Unsaved(reply) => (None, reply),
         Outcome::Interrupted { prompt, running } => {
-            notice.prompt = Some(prompt);
-            notice.running = running.is_some();
-            notice.reply = running.and_then(|run| run.streamed);
+            (Some(prompt), running.and_then(|run| run.streamed))
         }
-        _ => {}
-    }
-    Some(notice)
+        _ => (None, None),
+    };
+    Some(RecoveryNotice {
+        message,
+        prompt,
+        reply,
+    })
 }
 
 #[cfg(test)]

@@ -270,6 +270,16 @@ pub(crate) fn try_claim_run_generation<R: Runtime>(
     true
 }
 
+/// Whether the attach loop, not the user, connects this window to the shared gateway.
+pub(crate) fn attach_loop_active<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let owned = app.state::<OwnedGateway>();
+    let slot = owned
+        .inner
+        .lock()
+        .expect("owned gateway lock should not be poisoned");
+    !app.state::<AppState>().is_owned_mode() && slot.supervisor.is_some()
+}
+
 /// Retires owned automatic recovery when the user commits an explicit gateway connection,
 /// returning any active supervisor to stop outside the connection lock.
 pub(crate) fn retire_for_explicit_connect<R: Runtime>(app: &AppHandle<R>) -> Option<Supervisor> {

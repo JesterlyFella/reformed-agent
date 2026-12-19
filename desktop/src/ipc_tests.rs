@@ -473,6 +473,7 @@ fn mock_builder_handles_setup_and_session_create_faults() {
             empty_create_id: false,
             ghost_listed_session: true,
             drop_on_resume: false,
+            record_at: None,
         },
         false,
     );
@@ -493,6 +494,7 @@ fn mock_builder_handles_setup_and_session_create_faults() {
             empty_create_id: true,
             ghost_listed_session: false,
             drop_on_resume: false,
+            record_at: None,
         },
         false,
     );

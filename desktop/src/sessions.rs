@@ -11,7 +11,6 @@ use crate::markdown;
 use crate::markdown::MAX_INPUT_BYTES;
 use crate::markdown::MarkdownBlock;
 use crate::onboarding::OnboardingStatus;
-use crate::recovery::RecoveryNotice;
 use crate::rpc::GatewayNotification;
 
 /// Tauri event name emitted for live streaming assistant tokens and disconnect notices.
@@ -112,9 +111,6 @@ pub struct ConnectOutcome {
     pub next_offset: Option<usize>,
     pub active_session: Option<SessionHistory>,
     pub onboarding: OnboardingStatus,
-    /// A turn recorded before an earlier window closed, as the gateway now reports it.
-    #[serde(default)]
-    pub recovery: Option<RecoveryNotice>,
 }
 
 /// Live streaming event emitted over Tauri IPC (`CHAT_STREAM_EVENT`).

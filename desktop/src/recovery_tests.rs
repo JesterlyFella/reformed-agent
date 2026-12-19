@@ -15,6 +15,7 @@ use crate::state::AppState;
 use super::MAX_RECORD_BYTES;
 use super::OWNED_RECORD;
 use super::Outcome;
+use super::RecoveryView;
 use super::SHARED_RECORD;
 use super::Saved;
 use super::Target;
@@ -133,8 +134,6 @@ fn the_submit_reply_settles_refused_and_finished_turns_only() {
     let state = owned_state(home.path());
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
-    ledger.settle_submit(&Ok(json!({ "status": "terminal" })));
-
     ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
     ledger.settle_submit(&Err(RpcError::Timeout));
     assert!(
@@ -164,7 +163,6 @@ fn only_the_recorded_turns_completion_retires_it() {
     let home = TempDir::new().expect("tempdir");
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
-    ledger.complete(&complete("s-1", None));
     ledger.dismiss().expect("nothing held dismisses");
     ledger
         .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
@@ -175,6 +173,54 @@ fn only_the_recorded_turns_completion_retires_it() {
     assert!(path.exists() && is_held(&ledger));
     ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(!path.exists() && !is_held(&ledger));
+}
+
+#[test]
+fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
+    let home = TempDir::new().expect("tempdir");
+    let state = owned_state(home.path());
+    let path = home.path().join(OWNED_RECORD);
+    let ledger = TurnLedger::default();
+    ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
+    ledger.complete(&complete("s-1", Some("adm-other")));
+    ledger.settle_submit(&Ok(json!({ "status": "queued", "admission_id": "adm-1" })));
+    assert!(path.exists(), "another client's turn finished, not ours");
+    ledger.complete(&complete("s-1", Some("adm-1")));
+    assert!(!path.exists());
+
+    ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
+    ledger.complete(&complete("s-1", Some("adm-2")));
+    assert!(path.exists(), "the admission is not known yet");
+    ledger.settle_submit(&Ok(json!({ "status": "started", "admission_id": "adm-2" })));
+    assert!(!path.exists() && !is_held(&ledger));
+}
+
+#[test]
+fn a_record_whose_turn_cannot_finish_here_ignores_replies_and_completions() {
+    let home = TempDir::new().expect("tempdir");
+    let path = home.path().join(OWNED_RECORD);
+    let (ledger, _) = settle(home.path(), Outcome::Unknown);
+    ledger.settle_submit(&Ok(json!({ "status": "terminal" })));
+    ledger.complete(&complete("s-1", None));
+    assert!(path.exists() && is_held(&ledger));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_replaced_by_a_link_is_never_removed() {
+    let home = TempDir::new().expect("tempdir");
+    let elsewhere = TempDir::new().expect("tempdir");
+    let path = home.path().join(OWNED_RECORD);
+    let ledger = TurnLedger::default();
+    ledger
+        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .expect("records");
+    let outside = elsewhere.path().join("same.json");
+    fs::rename(&path, &outside).expect("move the record away");
+    std::os::unix::fs::symlink(&outside, &path).expect("link");
+    ledger.complete(&complete("s-1", None));
+    assert!(fs::symlink_metadata(&path).is_ok() && outside.exists());
+    assert!(is_held(&ledger));
 }
 
 #[test]
@@ -254,34 +300,48 @@ fn a_linked_record_is_never_followed() {
     assert!(matches!(read_saved(&target), Saved::Unreadable));
 }
 
-fn settle(home: &Path, outcome: Outcome) -> (TurnLedger, Option<super::RecoveryNotice>) {
+fn settle(home: &Path, outcome: Outcome) -> (TurnLedger, RecoveryView) {
     let target = Target::new(home, false);
     let bytes = b"saved".to_vec();
     fs::write(&target.path, &bytes).expect("write");
     let ledger = TurnLedger::default();
-    let recovered = ledger.settle(target, Some(bytes), Some("s-1".to_owned()), (outcome, None));
-    (ledger, recovered.notice)
+    ledger.settle(target, Some(bytes), Some("s-1".to_owned()), (outcome, None));
+    let view = ledger.view();
+    (ledger, view)
+}
+
+fn kept_line(home: &Path) -> String {
+    format!(
+        "Sending waits whilst this turn's record exists: {}",
+        home.join(OWNED_RECORD).display()
+    )
 }
 
 #[test]
-fn settled_outcomes_retire_the_record_once() {
+fn settled_outcomes_retire_the_record_and_report_once() {
     let home = TempDir::new().expect("tempdir");
     let path = home.path().join(OWNED_RECORD);
-    let (ledger, notice) = settle(home.path(), Outcome::Settled);
-    assert!(notice.is_none() && !path.exists() && !is_held(&ledger));
+    let (ledger, view) = settle(home.path(), Outcome::Settled);
+    assert_eq!(view, RecoveryView::default());
+    assert!(!path.exists() && !is_held(&ledger));
 
-    let (_, notice) = settle(home.path(), Outcome::Unsaved(Some("kept".to_owned())));
-    let notice = notice.expect("an unsaved reply is shown");
-    assert_eq!(notice.reply.as_deref(), Some("kept"));
-    assert!(!notice.held && !path.exists());
+    let (ledger, view) = settle(home.path(), Outcome::Unsaved(Some("kept".to_owned())));
+    let unsaved = "The previous turn finished, but its reply was not saved.";
+    assert_eq!(view.lines, [unsaved, "Reply: kept"]);
+    assert!(view.dismissible && !path.exists());
+    let later = Target::new(home.path(), false);
+    ledger.settle(later, None, None, (Outcome::Settled, None));
+    assert_eq!(ledger.view(), view, "shown until dismissed");
+    ledger.dismiss().expect("dismissal hides it");
+    assert_eq!(ledger.view(), RecoveryView::default());
 
-    let (_, notice) = settle(home.path(), Outcome::Failed);
-    assert!(notice.expect("failure is shown").message.contains("failed"));
+    let (_, view) = settle(home.path(), Outcome::Failed);
+    assert!(view.lines[0].contains("failed") && view.dismissible);
     assert!(!path.exists());
 }
 
 #[test]
-fn unknown_outcomes_stay_until_dismissed_and_a_running_turn_until_it_ends() {
+fn sending_is_never_blocked_without_a_visible_reason() {
     let home = TempDir::new().expect("tempdir");
     let path = home.path().join(OWNED_RECORD);
     let running = Outcome::Interrupted {
@@ -291,15 +351,25 @@ fn unknown_outcomes_stay_until_dismissed_and_a_running_turn_until_it_ends() {
             streamed: Some("partial".to_owned()),
         }),
     };
-    let (ledger, notice) = settle(home.path(), running);
-    let notice = notice.expect("a running turn is shown");
-    assert!(notice.running && notice.held);
-    assert_eq!(notice.prompt.as_deref(), Some("run the tool"));
-    assert_eq!(notice.reply.as_deref(), Some("partial"));
-    ledger.dismiss().expect("hiding a running turn's notice");
+    let (ledger, view) = settle(home.path(), running);
+    let interrupted = "The previous turn was interrupted. A tool may already have run.";
+    let waiting = "Sending resumes when the previous turn finishes.";
+    assert_eq!(
+        view.lines,
+        [
+            interrupted,
+            "Your message: run the tool",
+            "Reply: partial",
+            waiting
+        ]
+    );
+    assert!(!view.dismissible, "a running turn ends on its own");
+    ledger.dismiss().expect("nothing to dismiss yet");
     assert!(path.exists(), "a running turn stays recorded until it ends");
     ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(!path.exists());
+    let view = ledger.view();
+    assert!(view.dismissible && view.lines.len() == 3);
 
     for outcome in [
         Outcome::Unknown,
@@ -308,22 +378,36 @@ fn unknown_outcomes_stay_until_dismissed_and_a_running_turn_until_it_ends() {
             running: None,
         },
     ] {
-        let (ledger, notice) = settle(home.path(), outcome);
-        let notice = notice.expect("an unknown outcome is shown");
-        assert!(notice.held && !notice.running);
-        assert!(notice.message.contains("A tool may already have run"));
-        assert!(path.exists());
+        let (ledger, view) = settle(home.path(), outcome);
+        assert!(view.lines[0].contains("A tool may already have run"));
+        assert_eq!(view.lines[1..], [kept_line(home.path())]);
+        assert!(view.dismissible && path.exists());
         ledger.dismiss().expect("dismissal removes the record");
         assert!(!path.exists() && !is_held(&ledger));
+        assert_eq!(ledger.view(), RecoveryView::default());
     }
+}
 
+#[test]
+fn a_record_that_cannot_be_dismissed_names_its_file() {
+    let home = TempDir::new().expect("tempdir");
+    let path = home.path().join(OWNED_RECORD);
     for outcome in [Outcome::Unconfirmed, Outcome::Unreadable] {
-        let (ledger, notice) = settle(home.path(), outcome);
-        assert!(notice.expect("shown").held);
+        let (ledger, view) = settle(home.path(), outcome);
+        assert_eq!(view.lines.last(), Some(&kept_line(home.path())));
+        assert!(!view.dismissible);
         assert!(
             ledger.dismiss().is_err(),
             "an unverified record is never removed"
         );
         assert!(path.exists());
     }
+
+    let ledger = TurnLedger::default();
+    fs::remove_file(&path).expect("remove");
+    ledger
+        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .expect("records");
+    let waiting = "Sending resumes when the previous turn finishes.";
+    assert_eq!(ledger.view().lines, [waiting], "a turn in flight says why");
 }

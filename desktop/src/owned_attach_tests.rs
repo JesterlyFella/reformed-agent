@@ -23,8 +23,11 @@ use crate::state::AppState;
 
 use super::shutdown;
 use super::start_attached_with_clock;
+use super::tests::StatusLog;
 use super::tests::build_app;
+use super::tests::collect_owned_events;
 use super::tests::with_owned_slot;
+use crate::ipc::connect_gateway;
 
 const TICKET: &str = "fedcba9876543210fedcba9876543210";
 
@@ -37,7 +40,7 @@ fn wait_for(what: &str, done: impl Fn() -> bool) {
 }
 
 /// A ticket-only mock gateway and an attach-mode app whose resolver hands out `ticket`,
-/// counting each discovery.
+/// counting each discovery and logging every published status.
 fn attach_fixture(
     ticket: &str,
 ) -> (
@@ -45,6 +48,7 @@ fn attach_fixture(
     TempDir,
     tauri::App<tauri::test::MockRuntime>,
     Arc<AtomicUsize>,
+    StatusLog,
 ) {
     let server = BlockingMockGateway::start_with_behavior(
         MockBehavior::Ticket,
@@ -67,17 +71,24 @@ fn attach_fixture(
     let temp = TempDir::new().expect("tempdir");
     let home = Some(temp.path().to_path_buf());
     let app = build_app(AppState::with_home(true, false, None, home));
+    let (statuses, _) = collect_owned_events(&app);
     start_attached_with_clock(app.handle(), resolve, Some(Arc::new(FastClock::default())));
-    (server, temp, app, calls)
+    (server, temp, app, calls, statuses)
 }
 
 #[test]
 fn attach_mode_connects_with_the_ticket_and_reattaches_after_a_loss() {
-    let (server, _temp, app, calls) = attach_fixture(TICKET);
+    let (server, _temp, app, calls, _) = attach_fixture(TICKET);
     let state = || app.state::<AppState>().gateway_status();
     wait_for("the first attachment", || state().state == "connected");
     assert_eq!(state().endpoint.as_deref(), Some(server.url.as_str()));
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let manual = tauri::async_runtime::block_on(connect_gateway(app.handle().clone(), None));
+    let refused = manual
+        .map(|_| ())
+        .expect_err("never dialled with the profile token");
+    assert!(refused.starts_with("Attach mode connects"), "{refused}");
+    assert_eq!(state().state, "connected");
 
     app.state::<AppState>().close_active_client_now();
     wait_for("a fresh ticket", || calls.load(Ordering::SeqCst) == 2);
@@ -90,10 +101,23 @@ fn attach_mode_connects_with_the_ticket_and_reattaches_after_a_loss() {
 
 #[test]
 fn a_refused_ticket_is_reported_and_retried_not_connected() {
-    let (_server, _temp, app, calls) = attach_fixture("0123456789abcdef0123456789abcdef");
+    let (_server, _temp, app, calls, statuses) = attach_fixture("0123456789abcdef0123456789abcdef");
     wait_for("a retry", || calls.load(Ordering::SeqCst) >= 2);
-    assert_ne!(app.state::<AppState>().gateway_status().state, "connected");
     shutdown(app.handle());
+    let states: Vec<String> = statuses
+        .lock()
+        .expect("status lock")
+        .iter()
+        .map(|status| status.state.clone())
+        .collect();
+    assert!(
+        states.iter().any(|state| state == "disconnected"),
+        "{states:?}"
+    );
+    assert!(
+        !states.iter().any(|state| state == "connected"),
+        "{states:?}"
+    );
 }
 
 #[test]
