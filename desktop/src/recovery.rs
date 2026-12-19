@@ -177,7 +177,8 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     platform::owner_only(&mut options);
     let mut file = options.open(path)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    written.inspect_err(|_| drop(fs::remove_file(path)))
+    let _ = written.is_err() && fs::remove_file(path).is_ok();
+    written
 }
 
 /// Removes the record only whilst it still holds `expected`; a replacement stays untouched.

@@ -23,7 +23,9 @@ const MAX_LINE: u64 = 64 << 10;
 
 /// Finds the gateway serving `home` over its control socket and mints a fresh one-use ticket.
 pub fn resolve(home: &Path) -> Result<(SocketAddr, GatewayToken), String> {
-    let uid = current_uid().map_err(|err| format!("cannot read the current user ID: {err}"))?;
+    let uid = current_uid()
+        .ok()
+        .ok_or("cannot read the current user ID")?;
     let (home, socket) = checked_socket(home, uid)?;
     resolve_local(&home, |payload| query(&socket, uid, payload))
 }
@@ -96,7 +98,7 @@ fn peer_uid(stream: &UnixStream) -> std::io::Result<u32> {
 fn query(socket: &Path, uid: u32, payload: &Value) -> Result<Value, String> {
     let stream = UnixStream::connect(socket)
         .map_err(|err| format!("cannot connect to gateway.sock: {err}"))?;
-    let peer = peer_uid(&stream).map_err(|err| format!("cannot verify gateway.sock: {err}"))?;
+    let peer = peer_uid(&stream).ok().ok_or("cannot verify gateway.sock")?;
     if peer != uid {
         return Err(format!("{PERMANENT}gateway.sock is served by another user"));
     }
