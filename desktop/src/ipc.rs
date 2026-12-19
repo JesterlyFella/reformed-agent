@@ -26,6 +26,7 @@ use crate::markdown;
 use crate::markdown::MAX_INPUT_BYTES;
 use crate::markdown::RenderedMarkdown;
 use crate::onboarding::OnboardingStatus;
+use crate::recovery::TurnLedger;
 use crate::rpc;
 use crate::rpc::RpcClient;
 use crate::rpc::RpcEvent;
@@ -216,7 +217,9 @@ pub async fn send_message<R: Runtime>(
     let client = state.active_client().await?;
     let sid = resolve_or_create_session(&client, &state, session_id).await?;
     let submission_id = state.next_op_id("sub");
+    let ledger = app.state::<TurnLedger>();
     let params = if client.has_session_authority() {
+        ledger.begin(&state, &sid, &submission_id, client.replay_epoch())?;
         json!({
             "session_id": sid,
             "text": text,
@@ -228,11 +231,16 @@ pub async fn send_message<R: Runtime>(
             "text": text,
         })
     };
-    let reply: Value = client
-        .request("prompt.submit", params)
-        .await
-        .map_err(|err| err.to_string())?;
+    let reply = client.request::<Value>("prompt.submit", params).await;
+    ledger.settle_submit(&reply);
+    let reply = reply.map_err(|err| err.to_string())?;
     Ok(sessions::parse_submit_ack(sid, submission_id, &reply))
+}
+
+/// Dismisses the recovered-turn notice, removing its record unless the turn may still finish.
+#[tauri::command]
+pub fn dismiss_recovery(ledger: State<'_, TurnLedger>) -> Result<(), String> {
+    ledger.dismiss()
 }
 
 /// Requests interruption (`session.interrupt`) of the active turn for `session_id`.
@@ -326,6 +334,9 @@ async fn forward_rpc_event<R: Runtime>(
     let state = app.state::<AppState>();
     match event {
         RpcEvent::Notification(note) => {
+            if note.kind == "message.complete" {
+                app.state::<TurnLedger>().complete(&note);
+            }
             if let Some(stream_event) = accumulator.translate(&note) {
                 state
                     .with_current_connection(generation, || {
@@ -369,6 +380,7 @@ fn dispatch_sync_command<R: Runtime>(invoke: Invoke<R>) -> bool {
         first_frame_ready,
         onboarding_status,
         dismiss_onboarding,
+        dismiss_recovery,
     ];
     handler(invoke)
 }
@@ -379,6 +391,7 @@ pub fn configure_builder<R: Runtime>(builder: Builder<R>, state: AppState) -> Bu
     builder
         .manage(state)
         .manage(crate::owned::OwnedGateway::new())
+        .manage(TurnLedger::default())
         .invoke_handler(move |invoke| {
             match invoke.message.command() {
                 "connect_gateway" => {
@@ -419,3 +432,7 @@ mod tests;
 #[cfg(test)]
 #[path = "ipc_mode_tests.rs"]
 mod mode_tests;
+
+#[cfg(test)]
+#[path = "ipc_recovery_tests.rs"]
+mod recovery_tests;

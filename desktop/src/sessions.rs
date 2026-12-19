@@ -11,6 +11,7 @@ use crate::markdown;
 use crate::markdown::MAX_INPUT_BYTES;
 use crate::markdown::MarkdownBlock;
 use crate::onboarding::OnboardingStatus;
+use crate::recovery::RecoveryNotice;
 use crate::rpc::GatewayNotification;
 
 /// Tauri event name emitted for live streaming assistant tokens and disconnect notices.
@@ -111,6 +112,9 @@ pub struct ConnectOutcome {
     pub next_offset: Option<usize>,
     pub active_session: Option<SessionHistory>,
     pub onboarding: OnboardingStatus,
+    /// A turn recorded before an earlier window closed, as the gateway now reports it.
+    #[serde(default)]
+    pub recovery: Option<RecoveryNotice>,
 }
 
 /// Live streaming event emitted over Tauri IPC (`CHAT_STREAM_EVENT`).
@@ -356,7 +360,7 @@ impl StreamAccumulator {
     }
 }
 
-fn explicit_message_id(note: &GatewayNotification) -> Option<String> {
+pub(crate) fn explicit_message_id(note: &GatewayNotification) -> Option<String> {
     note.admission_id
         .as_deref()
         .or_else(|| note.payload["admission_id"].as_str())
@@ -377,7 +381,7 @@ fn parse_completion_status(raw: &str) -> MessageStatus {
     }
 }
 
-fn bound_utf8(text: &str, max_bytes: usize) -> &str {
+pub(crate) fn bound_utf8(text: &str, max_bytes: usize) -> &str {
     let end = text.floor_char_boundary(max_bytes.min(text.len()));
     &text[..end]
 }

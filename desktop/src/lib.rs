@@ -9,6 +9,7 @@ pub mod ipc;
 pub mod markdown;
 pub mod onboarding;
 pub mod owned;
+pub mod recovery;
 pub mod rpc;
 pub mod sessions;
 pub mod state;

@@ -98,6 +98,7 @@ const appState = {
   gatewayEventEpoch: 0,
   onboardingEpoch: 0,
   onboarding: { visible: false, blocking: false, reason: "ready" },
+  recovery: null,
   sessions: [],
   sessionsNextOffset: null,
   sessionsLoadingMore: false,
@@ -360,6 +361,48 @@ function renderOnboardingBanner(status) {
     reasonEl.textContent = formatOnboardingReason(status.reason);
   }
   banner.hidden = !status.visible;
+}
+
+function setOptionalText(id, text) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function renderRecoveryNotice(notice) {
+  const valid = Boolean(notice && typeof notice === "object" && typeof notice.message === "string");
+  appState.recovery = valid ? notice : null;
+  const section = document.getElementById("recovery-notice");
+  if (!section) return;
+  section.hidden = !valid;
+  if (!valid) return;
+  setOptionalText("recovery-message", notice.message);
+  setOptionalText(
+    "recovery-prompt",
+    typeof notice.prompt === "string" && notice.prompt ? `Your message: ${notice.prompt}` : "",
+  );
+  setOptionalText(
+    "recovery-reply",
+    typeof notice.reply === "string" && notice.reply ? `Reply: ${notice.reply}` : "",
+  );
+  announce(notice.message);
+}
+
+async function dismissRecoveryNotice() {
+  if (!appState.recovery) {
+    return;
+  }
+  if (appState.tauriAvailable) {
+    try {
+      await invokeCommand("dismiss_recovery", {});
+    } catch (err) {
+      announce(`Could not dismiss notice: ${String(err)}`);
+      return;
+    }
+  }
+  renderRecoveryNotice(null);
+  announce("Previous turn notice dismissed.");
 }
 
 async function dismissOnboardingBanner() {
@@ -1021,6 +1064,7 @@ function applyConnectOutcome(outcome) {
   appState.sessions = Array.isArray(outcome.sessions) ? outcome.sessions : [];
   appState.sessionsNextOffset = normalizeNextOffset(outcome.next_offset);
   applySessionHistory(outcome.active_session || null);
+  renderRecoveryNotice(outcome.recovery || null);
   const statusBadge = document.getElementById("header-status");
   setBadge(statusBadge, "Connected", "badge-ok");
 }
@@ -1285,6 +1329,12 @@ function wireEvents() {
   const obAboutBtn = document.getElementById("onboarding-about-btn");
   if (obAboutBtn) {
     obAboutBtn.addEventListener("click", () => switchView("about"));
+  }
+  const recoveryDismissBtn = document.getElementById("recovery-dismiss-btn");
+  if (recoveryDismissBtn) {
+    recoveryDismissBtn.addEventListener("click", () => {
+      void dismissRecoveryNotice();
+    });
   }
   const obDismissBtn = document.getElementById("onboarding-dismiss-btn");
   if (obDismissBtn) {
