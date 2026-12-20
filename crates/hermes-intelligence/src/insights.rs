@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn daily_totals_skips_records_after_today() {
         let mut tracker = UsageTracker::new();
-        push_record(&mut tracker, Timestamp::now() + 24.hours(), u64::MAX);
+        push_record(&mut tracker, Timestamp::now() + 48.hours(), u64::MAX);
 
         let totals = daily_totals(&tracker, 2);
         assert_eq!(totals.len(), 2);
