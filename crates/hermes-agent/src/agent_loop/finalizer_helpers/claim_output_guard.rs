@@ -32,7 +32,7 @@ fn claim_verifier_enabled_runtime() -> bool {
 }
 
 fn detect_research_evidence_intent(messages: &[Message]) -> bool {
-    repo_research_matches(
+    repo_report_intent::repo_research_matches(
         messages,
         &["evidence", "recommendation", "improve", "profitability"],
     )
