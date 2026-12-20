@@ -16,8 +16,10 @@
 //! Delivery is at least once, never exactly once: 2 processes resuming one
 //! session at once can both list a record, and a process that stops after the
 //! model saw a result but before its run ended lists it again. The model may
-//! see a result twice; none is lost. A run whose messages the caller later
-//! discards still counts as having received its results.
+//! see a result twice. A record offered 8 times (`MAX_RECOVERY_ATTEMPTS`) is then
+//! abandoned and not offered again; no other result is lost. A run whose
+//! messages the caller later discards still counts as having received its
+//! results.
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
