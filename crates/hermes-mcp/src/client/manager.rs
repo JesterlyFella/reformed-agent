@@ -695,10 +695,8 @@ impl McpManager {
             server_name
         );
         let tools = self.discover_tools(server_name).await?;
-        debug!(
-            "Re-discovered {} tools from server '{server_name}'",
-            tools.len()
-        );
+        let count = tools.len();
+        debug!("Re-discovered {count} tools from server '{server_name}'");
         Ok(tools)
     }
 
