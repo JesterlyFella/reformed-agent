@@ -571,10 +571,12 @@ mod tests {
 
         async fn send_file(
             &self,
-            _chat_id: &str,
-            _file_path: &str,
+            chat_id: &str,
+            file_path: &str,
             _caption: Option<&str>,
         ) -> Result<(), GatewayError> {
+            let entry = (chat_id.to_string(), file_path.to_string(), None);
+            self.sent.lock().unwrap().push(entry);
             Ok(())
         }
 
@@ -602,6 +604,51 @@ mod tests {
         assert_eq!(sent[0].0, "chat-7");
         assert_eq!(sent[0].1, format!("Daily chart\n{url}"));
         assert_eq!(sent[0].2, Some(ParseMode::Plain));
+    }
+
+    #[tokio::test]
+    async fn platform_adapter_defaults_reach_the_required_sends_and_leave_extras_off() {
+        let stub = TextOnlyAdapter {
+            sent: Mutex::new(Vec::new()),
+        };
+        // The gateway holds adapters as trait objects, so drive the stub through one.
+        let adapter: &dyn PlatformAdapter = &stub;
+        adapter.start().await.unwrap();
+        assert!(adapter.is_running());
+        assert_eq!(adapter.platform_name(), "text-only");
+        let threaded = SendMessageOptions::threaded(Some("topic-1"));
+        adapter
+            .send_message_with_options("chat-1", "hello", None, threaded.clone())
+            .await
+            .unwrap();
+        adapter
+            .send_or_update_status("chat-1", "progress", "working", Some(ParseMode::Html))
+            .await
+            .unwrap();
+        adapter
+            .send_file_with_options("chat-1", "report.pdf", Some("Report"), threaded)
+            .await
+            .unwrap();
+        adapter
+            .edit_message("chat-1", "m-1", "edited")
+            .await
+            .unwrap();
+        assert!(!adapter.delete_message("chat-1", "m-1").await.unwrap());
+        assert!(!adapter.rename_thread("topic-1", "Title").await.unwrap());
+        assert!(!adapter.splits_long_messages());
+        adapter.stop().await.unwrap();
+        assert_eq!(
+            *stub.sent.lock().unwrap(),
+            vec![
+                ("chat-1".to_string(), "hello".to_string(), None),
+                (
+                    "chat-1".to_string(),
+                    "working".to_string(),
+                    Some(ParseMode::Html)
+                ),
+                ("chat-1".to_string(), "report.pdf".to_string(), None),
+            ]
+        );
     }
 
     struct DummyTerminal {
