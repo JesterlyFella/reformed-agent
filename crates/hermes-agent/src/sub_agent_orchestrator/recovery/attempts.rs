@@ -184,6 +184,25 @@ fn ensure_safe_regular_or_absent(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The marker itself is atomically replaced, so lock a stable sibling instead.
+/// A contending parent skips this pass and can retry on its next turn.
+pub(super) fn lock_recovery(dir: &Path) -> io::Result<File> {
+    let path = dir.join(".recovery.lock");
+    ensure_safe_regular_or_absent(&path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
 /// Atomically persist `marker` at `path` as an owner-only regular file (`0o600` on Unix).
 pub(super) fn write_marker(path: &Path, marker: &PendingMarker) -> io::Result<()> {
     let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {

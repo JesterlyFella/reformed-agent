@@ -293,10 +293,11 @@ pub fn load_mcp_config(path: &Path) -> Result<McpConfig, AgentError> {
 }
 
 pub fn load_mcp_config_if_exists(path: &Path) -> Result<Option<McpConfig>, AgentError> {
-    if !path.exists() {
-        return Ok(None);
+    match std::fs::symlink_metadata(path) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+        Ok(_) => load_mcp_config(path).map(Some),
     }
-    load_mcp_config(path).map(Some)
 }
 
 #[cfg(test)]

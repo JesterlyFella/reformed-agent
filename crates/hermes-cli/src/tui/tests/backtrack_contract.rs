@@ -215,7 +215,7 @@ fn sending_the_edit_archives_the_later_turns_in_storage_and_trims_the_conversati
     }
     use crossterm::event::KeyCode;
     let mut app = backtrack_fixture_app();
-    backtrack_persist(&app, &app.messages);
+    let snapshot = app.persist_session_snapshot(None).unwrap();
     let before = backtrack_contents(&app);
     let stored_before: Vec<_> = before.iter().map(|c| (c.clone(), true)).collect();
     assert_eq!(backtrack_stored_rows(&app), stored_before);
@@ -263,6 +263,11 @@ fn sending_the_edit_archives_the_later_turns_in_storage_and_trims_the_conversati
         .load_session(&app.session_id)
         .unwrap();
     assert_eq!(active.len(), 3);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(snapshot).unwrap()).unwrap();
+    assert_eq!(saved["session_info"]["message_count"], 3);
+    assert_eq!(saved["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(saved["messages"][2]["content"], "first reply");
 
     // With nothing armed a submission passes straight through.
     assert!(state.backtrack_settle_submit(&mut app));
@@ -318,6 +323,98 @@ fn a_failed_or_impossible_saved_rewind_changes_nothing_and_keeps_the_edit() {
     refuse(&mut app, &mut state);
     let stored: Vec<_> = before[..5].iter().map(|c| (c.clone(), true)).collect();
     assert_eq!(backtrack_stored_rows(&app), stored);
+    verify_rewind_refusals(&mut app, &mut state, refuse);
+}
+
+fn verify_rewind_refusals(
+    app: &mut App,
+    state: &mut TuiState,
+    refuse: impl Fn(&mut App, &mut TuiState),
+) {
+    // Same number of prompts and same selected prompt, different conversation.
+    for index in [1, 4] {
+        let root = tempfile::tempdir().unwrap();
+        app.state_root = root.path().into();
+        let mut messages = app.messages.clone();
+        messages[index].content = Some("different".into());
+        backtrack_persist(app, &messages);
+        let rows = backtrack_stored_rows(app);
+        refuse(app, state);
+        assert_eq!(backtrack_stored_rows(app), rows);
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    app.state_root = root.path().into();
+    backtrack_persist(app, &app.messages);
+    std::fs::create_dir_all(
+        app.state_root
+            .join("sessions")
+            .join(format!("{}.json", app.session_id)),
+    )
+    .unwrap();
+    let rows = backtrack_stored_rows(app);
+    refuse(app, state);
+    assert_eq!(backtrack_stored_rows(app), rows);
+
+    // An SQL failure after validation must leave the old snapshot usable.
+    let root = tempfile::tempdir().unwrap();
+    app.state_root = root.path().into();
+    let snapshot = app.persist_session_snapshot(None).unwrap();
+    let original = std::fs::read(&snapshot).unwrap();
+    rusqlite::Connection::open(app.state_root.join("sessions.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER fail BEFORE UPDATE OF active ON messages
+                        BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+        )
+        .unwrap();
+    refuse(app, state);
+    assert_eq!(std::fs::read(&snapshot).unwrap(), original);
+    std::fs::remove_file(&snapshot).unwrap();
+    refuse(app, state);
+    assert!(!snapshot.exists());
+    assert_eq!(backtrack_stored_rows(app), rows);
+    app.session_id = "../outside".into();
+    refuse(app, state);
+}
+
+#[test]
+fn concurrent_rewind_cannot_commit_the_same_prefix_during_rollback() {
+    if !crate::isolated_test_profile::enter(
+        "tui::tests::concurrent_rewind_cannot_commit_the_same_prefix_during_rollback",
+    ) {
+        return;
+    }
+    let mut app = backtrack_fixture_app();
+    let snapshot = app.persist_session_snapshot(None).unwrap();
+    let original = std::fs::read(&snapshot).unwrap();
+    let rows = backtrack_stored_rows(&app);
+    let mut state = TuiState::default();
+    let value = backtrack_value(&app, 3);
+    // The first writer has rolled back SQL, but still owns the snapshot
+    // until it restores the backup. The second writer picked the same turn.
+    let writer = std::fs::File::create(app.state_root.join(".snapshot-writer.lock")).unwrap();
+    writer.lock().unwrap();
+    let prefix = app.rewind_snapshot_json(3).unwrap();
+    std::fs::write(&snapshot, &prefix).unwrap();
+    state.backtrack_begin_edit(&app, &value);
+    assert!(!state.backtrack_settle_submit(&mut app));
+    assert_eq!(backtrack_stored_rows(&app), rows);
+    assert_eq!(std::fs::read_to_string(&snapshot).unwrap(), prefix);
+    std::fs::write(&snapshot, original).unwrap();
+    drop(writer);
+    state.backtrack_begin_edit(&app, &value);
+    assert!(state.backtrack_settle_submit(&mut app));
+    assert_eq!(app.messages.len(), 3);
+}
+
+#[test]
+fn failed_rewind_never_replaces_a_newer_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    std::fs::write(&path, "newer").unwrap();
+    assert!(super::backtrack::restore_snapshot(&path, None, "rewound").is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "newer");
 }
 
 #[test]
@@ -483,7 +580,37 @@ fn a_history_that_changed_after_the_pick_refuses_the_rewind_and_keeps_the_edit()
 }
 
 #[test]
+fn failed_preflight_preserves_the_armed_edit_and_both_stores() {
+    if !crate::isolated_test_profile::enter(
+        "tui::tests::failed_preflight_preserves_the_armed_edit_and_both_stores",
+    ) {
+        return;
+    }
+    let mut app = backtrack_fixture_app();
+    let snapshot = app.persist_session_snapshot(None).unwrap();
+    let json = std::fs::read(&snapshot).unwrap();
+    let rows = backtrack_stored_rows(&app);
+    let before = backtrack_contents(&app);
+    let mut state = TuiState::default();
+    state.backtrack_begin_edit(&app, &backtrack_value(&app, 3));
+    state.input = "edited".into();
+    app.force_model_rebuild_failure_for_test(&app.current_model.clone());
+    assert!(app.refresh_agent_tool_snapshot().rebuild_error.is_some());
+    assert!(!can_submit_input(&mut app, &mut state));
+    assert_eq!(state.input, "edited");
+    assert!(state.backtrack_edit.is_some());
+    assert_eq!(backtrack_contents(&app), before);
+    assert_eq!(backtrack_stored_rows(&app), rows);
+    assert_eq!(std::fs::read(snapshot).unwrap(), json);
+}
+
+#[test]
 fn can_submit_input_gates_processing_and_backtrack_settlement() {
+    if !crate::isolated_test_profile::enter(
+        "tui::tests::can_submit_input_gates_processing_and_backtrack_settlement",
+    ) {
+        return;
+    }
     let mut app = backtrack_fixture_app();
     let mut state = TuiState {
         processing: true,

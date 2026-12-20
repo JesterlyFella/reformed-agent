@@ -278,7 +278,12 @@ pub(super) fn recover(
         limit,
         now: Timestamp::now(),
     };
-    let mut candidates: Vec<RecoveryCandidate> = attempts::list_marker_names(&ctx.dir)
+    let names = attempts::list_marker_names(&ctx.dir);
+    if names.is_empty() {
+        return None;
+    }
+    let _lock = attempts::lock_recovery(&ctx.dir).ok()?;
+    let mut candidates: Vec<RecoveryCandidate> = names
         .into_iter()
         .filter_map(|id| load_candidate(&ctx, &id))
         .collect();

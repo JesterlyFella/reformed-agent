@@ -350,11 +350,13 @@ pub async fn connect_configured_mcp_servers(
     if config.mcp_servers.is_empty() {
         return;
     }
-    let records =
-        load_mcp_config_if_exists(&state_root.join("mcp_servers.json")).unwrap_or_else(|err| {
-            tracing::warn!("Ignoring MCP launch records: {err}");
-            None
-        });
+    let records = match load_mcp_config_if_exists(&state_root.join("mcp_servers.json")) {
+        Ok(records) => records,
+        Err(err) => {
+            tracing::warn!("Skipping MCP discovery: cannot load launch records: {err}");
+            return;
+        }
+    };
     let servers = session_mcp_server_configs(&config.mcp_servers, records.as_ref());
     if servers.is_empty() {
         return;
@@ -977,6 +979,34 @@ mod tests {
         .unwrap();
         assert_eq!(received, 0);
         assert!(requests.lock().expect("requests").is_empty());
+    }
+
+    #[tokio::test]
+    async fn unreadable_launch_policy_blocks_discovery_and_gateway_registration() {
+        let _env = crate::test_env_lock::lock_async().await;
+        let (url, requests, _stub) = streamable_mcp_stub().await;
+        let home = TempDir::new().unwrap();
+        let config = hermes_config::GatewayConfig {
+            mcp_tool_mode: hermes_config::McpToolMode::Gateway,
+            mcp_servers: vec![hermes_config::McpServerEntry {
+                name: "restricted".into(),
+                url: Some(url),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let path = home.path().join("mcp_servers.json");
+        std::fs::write(&path, b"{").unwrap();
+        let registry = Arc::new(ToolRegistry::new());
+        connect_configured_mcp_servers(&config, home.path(), &registry).await;
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(registry.list_tools().is_empty());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        connect_configured_mcp_servers(&config, home.path(), &registry).await;
+        assert!(requests.lock().unwrap().is_empty());
+        assert!(registry.list_tools().is_empty());
+        assert!(load_mcp_config_if_exists(Path::new("invalid\0path")).is_err());
     }
 
     /// The hosted catalogue preset docs/mcp.md documents, pointed at a local

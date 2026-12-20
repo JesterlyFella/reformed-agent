@@ -87,6 +87,42 @@ fn legacy_empty_and_partial_json_markers_deserialize_with_default_attempts() {
 }
 
 #[test]
+fn busy_recovery_lock_leaves_the_attempt_available() {
+    let home = tempfile::tempdir().unwrap();
+    let path = seed_custom_marker(home.path(), "busy", "done", b"{}");
+    let dir = pending_dir(home.path(), "busy");
+    let held = super::attempts::lock_recovery(&dir).unwrap();
+    assert!(recover(home.path(), "busy", DEFAULT_LIMIT).is_none());
+    assert_marker(&path, 0, MarkerStatus::Pending);
+    drop(held);
+    assert!(recover(home.path(), "busy", DEFAULT_LIMIT).is_some());
+    assert_marker(&path, 1, MarkerStatus::Pending);
+}
+
+#[test]
+fn concurrent_recovery_offers_the_last_attempt_only_once() {
+    let home = tempfile::tempdir().unwrap();
+    let path = seed_custom_marker(home.path(), "race", "done", br#"{"recovery_attempts":7}"#);
+    let start = std::sync::Barrier::new(8);
+    let offers = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    recover(home.path(), "race", DEFAULT_LIMIT)
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .filter_map(|worker| worker.join().unwrap())
+            .count()
+    });
+    assert_eq!(offers, 1);
+    assert_marker(&path, 8, MarkerStatus::Abandoned);
+}
+
+#[test]
 fn recovery_attempts_increment_1_to_8_and_abandon_after_8() {
     let home = tempfile::tempdir().expect("create tempdir");
     let session = "s-cap";

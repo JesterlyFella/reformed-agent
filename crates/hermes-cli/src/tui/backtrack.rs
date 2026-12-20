@@ -92,24 +92,82 @@ impl BacktrackEdit {
         history_fingerprint(app) == self.fingerprint
     }
 
-    /// Archive the picked turn and every later row in the saved session, the
-    /// rewind `/undo` runs, provided the saved session holds the same user turns
-    /// and the same picked prompt.
+    /// Keep the snapshot and active rows in step, including on a failed commit.
     fn rewind_saved_session(&self, app: &App) -> Result<(), String> {
-        match SessionPersistence::new(&app.state_root).rewind_active_user_turns_checked_with(
+        if self.session_id.contains(['/', '\\', ':']) {
+            return Err("invalid session id".into());
+        }
+        let store = SessionPersistence::new(&app.state_root);
+        let _saving = store.lock_for_snapshot_save().map_err(|e| e.to_string())?;
+        let writer = app.open_snapshot_writer_lock().map_err(|e| e.to_string())?;
+        writer
+            .try_lock()
+            .map_err(|e| format!("snapshot is in use: {e}"))?;
+        let dir = app.state_root.join("sessions");
+        let path = dir.join(format!("{}.json", self.session_id));
+        let mut backup = None;
+        let result = store.rewind_active_user_turns_checked_with(
             &self.session_id,
             Some(self.user_turns),
             Some(self.content.as_deref()),
             self.user_turns - self.ordinal,
-            |_, _, _| Ok(()),
-        ) {
+            |tx, id, _| {
+                if !SessionPersistence::active_history_matches(tx, id, &app.messages)
+                    .map_err(|e| AgentError::Io(e.to_string()))?
+                {
+                    return Err(AgentError::Io("the saved conversation changed".into()));
+                }
+                let json = app.rewind_snapshot_json(self.index)?;
+                std::fs::create_dir_all(&dir)?;
+                let mut existing = match std::fs::symlink_metadata(&path) {
+                    Ok(_) => Some(
+                        hermes_config::read_regular_file_no_follow(&path)
+                            .map_err(|e| AgentError::Io(e.to_string()))?,
+                    ),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => return Err(e.into()),
+                };
+                let previous = existing
+                    .as_mut()
+                    .map(|read| std::mem::take(&mut read.content));
+                hermes_config::atomic_write_bytes_no_follow(&path, json.as_bytes(), existing)
+                    .map_err(|e| AgentError::Io(e.to_string()))?;
+                backup = Some((previous, json));
+                App::enforce_session_snapshot_guardrails(&dir, &path)
+            },
+        );
+        match result {
             Ok(Some(_)) => Ok(()),
             Ok(None) => {
                 Err("the saved session is missing or does not match this conversation".into())
             }
-            Err(err) => Err(err.to_string()),
+            Err(err) => {
+                if let Some((previous, written)) = backup {
+                    restore_snapshot(&path, previous, &written)
+                        .map_err(|e| format!("{err}. Snapshot restore failed: {e}"))?;
+                }
+                Err(err.to_string())
+            }
         }
     }
+}
+
+pub(super) fn restore_snapshot(
+    path: &std::path::Path,
+    previous: Option<String>,
+    written: &str,
+) -> Result<(), String> {
+    let current = hermes_config::read_regular_file_no_follow(path).map_err(|e| e.to_string())?;
+    if current.content != written {
+        return Err("another writer changed the snapshot".into());
+    }
+    match previous {
+        Some(json) => {
+            hermes_config::atomic_write_bytes_no_follow(path, json.as_bytes(), Some(current))
+        }
+        None => hermes_config::remove_file_no_follow(path, current),
+    }
+    .map_err(|e| e.to_string())
 }
 
 impl TuiState {
@@ -201,6 +259,11 @@ impl TuiState {
                 "The session changed since you picked prompt {number}; nothing was removed. \
                  Your edit is still in the composer; Enter sends it as a new message."
             );
+            return false;
+        }
+        if let Err(err) = app.check_tool_snapshot_sync(true) {
+            self.status_message = format!("Error: {err}");
+            self.backtrack_edit = Some(edit);
             return false;
         }
         if let Err(err) = edit.rewind_saved_session(app) {
