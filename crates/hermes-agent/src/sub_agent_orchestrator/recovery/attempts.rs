@@ -210,3 +210,39 @@ pub(super) fn abandon_if_needed(path: &Path, marker: &mut PendingMarker) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::is_safe_existing_dir;
+
+    #[test]
+    fn only_an_existing_real_directory_is_safe() {
+        let home = tempfile::tempdir().expect("create tempdir");
+        let file = home.path().join("file");
+        fs::write(&file, b"x").expect("write file");
+        assert!(is_safe_existing_dir(home.path()));
+        assert!(!is_safe_existing_dir(&file));
+        assert!(!is_safe_existing_dir(&home.path().join("missing")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_is_detected_and_never_opened() {
+        use super::{is_symlink_or_reparse, open_regular_no_follow};
+
+        let home = tempfile::tempdir().expect("create tempdir");
+        let target = home.path().join("target");
+        let link = home.path().join("link");
+        fs::write(&target, b"secret").expect("write target");
+        std::os::unix::fs::symlink(&target, &link).expect("symlink target");
+        let link_meta = fs::symlink_metadata(&link).expect("stat link");
+        let target_meta = fs::symlink_metadata(&target).expect("stat target");
+        assert!(is_symlink_or_reparse(&link_meta));
+        assert!(!is_symlink_or_reparse(&target_meta));
+        // O_NOFOLLOW makes opening the link itself fail.
+        assert!(open_regular_no_follow(&link).is_err());
+        assert!(open_regular_no_follow(&target).is_ok());
+    }
+}
