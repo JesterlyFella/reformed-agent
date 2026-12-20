@@ -215,7 +215,10 @@ fn an_empty_record_is_described_by_its_own_status() {
         format_outcome(home.path(), &rec, "interrupted"),
         "the process running it stopped before it finished"
     );
-    assert_eq!(format_outcome(home.path(), &rec, "completed"), "no result recorded");
+    assert_eq!(
+        format_outcome(home.path(), &rec, "completed"),
+        "no result recorded"
+    );
 }
 
 #[test]
