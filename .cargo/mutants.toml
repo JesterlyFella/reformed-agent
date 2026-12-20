@@ -27,4 +27,12 @@ exclude_re = [
     "error_body_reset\\.rs:.*replace > with >= in positive_duration_until",
     "sse_buffer\\.rs:.*replace SseEvents::next -> .* with Some\\(Ok\\(",
     "sse_buffer\\.rs:.*replace \\+ with \\* in SseBuffer::push$",
+    # Equivalent mutants in the fuzzy-patch similarity helpers:
+    # - sequence_similarity's 2 empty-input `||` checks are fast paths; with `&&`
+    #   the trimmed and LCS paths compute the same ratio for an empty side.
+    # - trivial_threshold_result: an out-of-range threshold is never exactly 0.0.
+    # - lcs_length: swapping outer and inner leaves the LCS length unchanged.
+    "file/similarity\\.rs:.*replace \\|\\| with && in sequence_similarity$",
+    "file/similarity\\.rs:.*replace < with <= in trivial_threshold_result$",
+    "file/similarity\\.rs:.*replace >= with < in lcs_length$",
 ]

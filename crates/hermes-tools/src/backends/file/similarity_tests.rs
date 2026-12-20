@@ -286,6 +286,74 @@ fn block_anchor_and_context_aware_line_helpers_enforce_floors() {
     );
 }
 
+#[test]
+fn block_anchor_accepts_a_haystack_exactly_as_long_as_the_needle() {
+    assert_eq!(find_block_anchor_line(&["a", "b"], &["a", "b"]), Some(0));
+    let block = ["begin", "abcdefghij", "end"];
+    assert_eq!(find_block_anchor_line(&block, &block), Some(0));
+}
+
+#[test]
+fn context_aware_line_rejects_a_window_when_either_edge_line_differs() {
+    // "let value = 1x;" pairs share 14 of 15 chars (28/30); "zzzz" vs a 15-char
+    // line is at most 8/19, below the 0.80 floor.
+    let needle = ["let value = 11;", "let other = 11;"];
+    assert_eq!(
+        find_context_aware_line(&["let value = 10;", "let other = 10;"], &needle),
+        Some(0)
+    );
+    assert_eq!(
+        find_context_aware_line(&["let value = 10;", "zzzz"], &needle),
+        None
+    );
+    assert_eq!(
+        find_context_aware_line(&["zzzz", "let other = 10;"], &needle),
+        None
+    );
+}
+
+#[test]
+fn trivial_threshold_result_decides_only_the_trivial_cases() {
+    assert_eq!(trivial_threshold_result("abc", "abd", 0.5), None);
+    // a != b, so the ratio is below 1.0 and a 1.0 floor is decided without LCS.
+    assert_eq!(trivial_threshold_result("abc", "abd", 1.0), Some(false));
+    assert_eq!(trivial_threshold_result("", "abc", 0.5), Some(false));
+    assert_eq!(trivial_threshold_result("abc", "", 0.5), Some(false));
+    assert_eq!(trivial_threshold_result("abc", "abd", 0.0), Some(true));
+    assert_eq!(trivial_threshold_result("abc", "abc", 0.5), Some(true));
+    assert_eq!(trivial_threshold_result("abc", "abd", -0.5), Some(true));
+    assert_eq!(trivial_threshold_result("abc", "abd", 1.5), Some(false));
+}
+
+#[test]
+fn ascii_upper_bounds_refuse_only_pairs_that_cannot_meet_the_floor() {
+    // Disjoint bytes: overlap 0, true ratio 0.
+    assert!(!ascii_upper_bounds_allow(b"abcd", b"wxyz", 0.5));
+    // Length bound 2 * 2 / 8 = 0.5 < 0.8; true ratio is also 0.5.
+    assert!(!ascii_upper_bounds_allow(b"ab", b"abcdef", 0.8));
+    // Anagram: overlap 4 gives bound 1.0; true ratio 2 * 3 / 8 = 0.75.
+    assert!(ascii_upper_bounds_allow(b"abcd", b"abdc", 0.5));
+}
+
+#[test]
+fn ascii_multiset_overlap_counts_each_byte_at_most_once_per_occurrence() {
+    assert_eq!(ascii_multiset_overlap(b"a", b"aa"), 1);
+    assert_eq!(ascii_multiset_overlap(b"aab", b"abab"), 3);
+    assert_eq!(ascii_multiset_overlap(b"abc", b"xyz"), 0);
+}
+
+#[test]
+fn upper_bounds_refuse_only_pairs_that_cannot_meet_the_floor() {
+    // ASCII: disjoint bytes, true ratio 0.
+    assert!(!upper_bounds_allow("abcd", "wxyz", 0.5));
+    // Non-ASCII: 2 vs 12 bytes passes the byte bound (4/5 = 0.80), but 1 vs 3
+    // chars caps the ratio at 2/4 = 0.50; true ratio 0.
+    assert!(!upper_bounds_allow("é", "🌍🌍🌍", 0.8));
+    // True ratios: 6/8 = 0.75 and 2/3.
+    assert!(upper_bounds_allow("abcd", "abdc", 0.5));
+    assert!(upper_bounds_allow("é", "éa", 0.5));
+}
+
 async fn apply_fuzzy_patch(initial: &str, needle: &str, replacement: &str) -> (String, String) {
     let dir = tokio::task::spawn_blocking(tempfile::tempdir)
         .await
