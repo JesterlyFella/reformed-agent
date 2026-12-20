@@ -32,9 +32,21 @@ pub fn parse_loopback_origin(origin: &str) -> Result<SocketAddr, String> {
     if !matches!(url.scheme(), "http" | "ws") {
         return Err("unsupported gateway api_origin scheme".to_owned());
     }
-    let port = url.port().ok_or("gateway api_origin is missing a port")?;
+    let port = url
+        .port()
+        .or_else(|| url.port_or_known_default().filter(|_| names_port(origin)))
+        .ok_or("gateway api_origin is missing a port")?;
     let ip = loopback_ip(url.host()).ok_or(NON_LOOPBACK)?;
     Ok(SocketAddr::new(ip, port))
+}
+
+/// Whether `origin`'s authority ends in a port; `Url` hides one equal to the scheme's default.
+fn names_port(origin: &str) -> bool {
+    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
+    authority
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn loopback_ip(host: Option<url::Host<&str>>) -> Option<IpAddr> {

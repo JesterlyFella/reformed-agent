@@ -668,7 +668,6 @@ function applyMessageStreamEvent(event, options = {}) {
       break;
     }
     case "message_complete": {
-      void refreshRecoveryNotice();
       const target = getOrCreateAssistantMessage(
         event.message_id,
         event.status || "complete"
@@ -727,6 +726,10 @@ function handleStreamEvent(event) {
     case "message_start":
     case "message_delta":
     case "message_complete": {
+      // A recovered turn may finish in a session this window is not showing.
+      if (event.kind === "message_complete") {
+        void refreshRecoveryNotice();
+      }
       if (!canApplyStreamEvent(event)) {
         return;
       }

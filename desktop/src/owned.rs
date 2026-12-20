@@ -80,19 +80,21 @@ impl OwnedGateway {
     }
 
     /// Installs a newly started supervisor unless shutdown has already been requested.
-    pub(crate) fn install_supervisor(&self, mut supervisor: Supervisor) -> bool {
-        {
-            let mut slot = self
-                .inner
-                .lock()
-                .expect("owned gateway lock should not be poisoned");
-            if !slot.stopped {
-                slot.supervisor = Some(supervisor);
-                return true;
-            }
-        }
-        supervisor.stop();
-        false
+    pub(crate) fn install_supervisor(&self, supervisor: Supervisor) -> bool {
+        let mut slot = self
+            .inner
+            .lock()
+            .expect("owned gateway lock should not be poisoned");
+        let installed = !slot.stopped;
+        let retired = if installed {
+            slot.supervisor.replace(supervisor)
+        } else {
+            Some(supervisor)
+        };
+        // Dropping a supervisor joins a thread that may be waiting for this lock.
+        drop(slot);
+        drop(retired);
+        installed
     }
 }
 

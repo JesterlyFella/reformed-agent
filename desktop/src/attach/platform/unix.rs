@@ -10,6 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use serde_json::Value;
 
@@ -102,14 +103,27 @@ fn query(socket: &Path, uid: u32, payload: &Value) -> Result<Value, String> {
     if peer != uid {
         return Err(format!("{PERMANENT}gateway.sock is served by another user"));
     }
-    let _ = stream.set_read_timeout(Some(CONTROL_TIMEOUT));
+    let deadline = Instant::now() + CONTROL_TIMEOUT;
     let _ = stream.set_write_timeout(Some(CONTROL_TIMEOUT));
     let mut raw = Vec::new();
+    let reader = Deadline(&stream, deadline).take(MAX_LINE);
     (&stream)
         .write_all(format!("{payload}\n").as_bytes())
-        .and_then(|()| BufReader::new((&stream).take(MAX_LINE)).read_until(b'\n', &mut raw))
+        .and_then(|()| BufReader::new(reader).read_until(b'\n', &mut raw))
         .map_err(|err| format!("the local gateway did not answer: {err}"))?;
     serde_json::from_slice(&raw).map_err(|_| "malformed control socket reply".to_owned())
+}
+
+/// Reads `stream` until one deadline for the whole reply, however slowly the peer sends.
+struct Deadline<'a>(&'a UnixStream, Instant);
+
+impl Read for Deadline<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // A deadline already passed leaves a zero timeout, which `set_read_timeout` refuses.
+        let left = self.1.saturating_duration_since(Instant::now());
+        self.0.set_read_timeout(Some(left))?;
+        Read::read(&mut self.0, buf)
+    }
 }
 
 #[cfg(test)]

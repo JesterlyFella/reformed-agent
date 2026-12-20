@@ -10,7 +10,9 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use crate::recovery::RecoveryView;
+use crate::rpc::TOKEN_FILE_NAME;
 use crate::rpc::mock_server::BlockingMockGateway;
+use crate::rpc::mock_server::MockBehavior;
 use crate::rpc::mock_server::MockFaults;
 use crate::rpc::mock_server::SetupMode;
 use crate::sessions::SendMessageAck;
@@ -176,4 +178,29 @@ fn an_unconfirmed_turn_is_kept_for_the_next_connect_and_names_its_record() {
         json!({ "sessionId": SEEDED_SESSION, "text": "hello" }),
     );
     assert_eq!(sent.status, "started");
+}
+
+#[test]
+fn a_shared_token_connection_never_sends_over_a_held_record() {
+    let home = TempDir::new().expect("tempdir");
+    let token = "0123456789abcdef0123456789abcdef";
+    fs::write(home.path().join(TOKEN_FILE_NAME), token).expect("write token file");
+    fs::write(home.path().join(SHARED_RECORD), "{ corrupt").expect("corrupt record");
+    let server = BlockingMockGateway::start_with_behavior(
+        MockBehavior::SharedToken,
+        Some(token.to_owned()),
+        SetupMode::Ready,
+        MockFaults::default(),
+        true,
+    );
+    let webview = attached_app(home.path(), &server);
+    invoke_raw(&webview, "connect_gateway", json!({})).expect("connects");
+    let hello = json!({ "sessionId": SEEDED_SESSION, "text": "hello" });
+    let blocked = invoke_raw(&webview, "send_message", hello.clone())
+        .expect_err("nothing is sent over a held record");
+    assert!(blocked.to_string().contains("previous turn"), "{blocked}");
+
+    assert_eq!(dismiss(&webview), RecoveryView::default());
+    let sent: SendMessageAck = invoke_ok(&webview, "send_message", hello);
+    assert_eq!(sent.status, "streaming");
 }

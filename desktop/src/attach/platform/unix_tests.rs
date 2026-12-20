@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
 use std::thread::JoinHandle;
+use std::time::Duration;
+use std::time::Instant;
 
 use serde_json::Value;
 use serde_json::json;
@@ -193,6 +195,35 @@ fn a_gateway_that_never_answers_times_out() {
         "{err}"
     );
     release.send(()).expect("release");
+    server.join().expect("server");
+}
+
+#[test]
+fn a_gateway_that_trickles_its_reply_times_out_at_one_deadline() {
+    let uid = current_uid().expect("user ID");
+    let (_temp, home, listener) = home_with_socket(0o600);
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept");
+        let mut request = String::new();
+        BufReader::new(&stream)
+            .read_line(&mut request)
+            .expect("read request");
+        // One byte every quarter second never trips a per-read timeout.
+        let trickle = (0..20).map(|_| b" ".as_slice()).chain([b"{}\n".as_slice()]);
+        for bytes in trickle {
+            thread::sleep(Duration::from_millis(250));
+            if (&stream).write_all(bytes).is_err() {
+                break;
+            }
+        }
+    });
+    let started = Instant::now();
+    let err = query(&home.join("gateway.sock"), uid, &json!({})).expect_err("trickled reply");
+    assert!(started.elapsed() < Duration::from_secs(4), "{err}");
+    assert!(
+        err.starts_with("the local gateway did not answer: "),
+        "{err}"
+    );
     server.join().expect("server");
 }
 

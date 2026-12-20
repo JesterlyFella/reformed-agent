@@ -237,13 +237,14 @@ pub async fn send_message<R: Runtime>(
             "submission_id": submission_id,
         })
     } else {
+        ledger.ensure_clear()?;
         json!({
             "session_id": sid,
             "text": text,
         })
     };
     let reply = client.request::<Value>("prompt.submit", params).await;
-    ledger.settle_submit(&reply);
+    ledger.settle_submit(&submission_id, &reply);
     let reply = reply.map_err(|err| err.to_string())?;
     Ok(sessions::parse_submit_ack(sid, submission_id, &reply))
 }

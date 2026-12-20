@@ -22,6 +22,7 @@ use super::SHARED_RECORD;
 use super::Saved;
 use super::Target;
 use super::TurnLedger;
+use super::TurnRecord;
 use super::assess::Running;
 use super::read_saved;
 
@@ -137,15 +138,18 @@ fn the_submit_reply_settles_refused_and_finished_turns_only() {
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
     ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
-    ledger.settle_submit(&Err(RpcError::Timeout));
+    ledger.settle_submit("sub-1", &Err(RpcError::Timeout));
     assert!(
         path.exists(),
         "an unanswered submit leaves the outcome unknown"
     );
-    ledger.settle_submit(&Ok(json!({ "status": "started", "admission_id": "adm-1" })));
+    ledger.settle_submit(
+        "sub-1",
+        &Ok(json!({ "status": "started", "admission_id": "adm-1" })),
+    );
     let admission = ledger.lock().as_ref().and_then(|t| t.admission_id.clone());
     assert_eq!(admission.as_deref(), Some("adm-1"));
-    ledger.settle_submit(&Ok(json!({ "status": "terminal" })));
+    ledger.settle_submit("sub-1", &Ok(json!({ "status": "terminal" })));
     assert!(!path.exists() && !is_held(&ledger));
 
     ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
@@ -153,7 +157,7 @@ fn the_submit_reply_settles_refused_and_finished_turns_only() {
         code: 4000,
         message: "refused".to_owned(),
     };
-    ledger.settle_submit(&Err(refused));
+    ledger.settle_submit("sub-2", &Err(refused));
     assert!(
         !path.exists() && !is_held(&ledger),
         "a refused turn never ran"
@@ -169,9 +173,13 @@ fn only_the_recorded_turns_completion_retires_it() {
     ledger
         .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
         .expect("records");
-    ledger.settle_submit(&Ok(json!({ "status": "started", "admission_id": "adm-1" })));
+    ledger.settle_submit(
+        "sub-1",
+        &Ok(json!({ "status": "started", "admission_id": "adm-1" })),
+    );
     ledger.complete(&complete("s-2", Some("adm-1")));
     ledger.complete(&complete("s-1", Some("adm-other")));
+    ledger.complete(&complete("s-1", None));
     assert!(path.exists() && is_held(&ledger));
     ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(!path.exists() && !is_held(&ledger));
@@ -185,7 +193,10 @@ fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
     let ledger = TurnLedger::default();
     ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
     ledger.complete(&complete("s-1", Some("adm-other")));
-    ledger.settle_submit(&Ok(json!({ "status": "queued", "admission_id": "adm-1" })));
+    ledger.settle_submit(
+        "sub-1",
+        &Ok(json!({ "status": "queued", "admission_id": "adm-1" })),
+    );
     assert!(path.exists(), "another client's turn finished, not ours");
     ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(!path.exists());
@@ -194,7 +205,10 @@ fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
     ledger.complete(&complete("s-1", Some("adm-2")));
     ledger.complete(&complete("s-1", Some("adm-other")));
     assert!(path.exists(), "the admission is not known yet");
-    ledger.settle_submit(&Ok(json!({ "status": "started", "admission_id": "adm-2" })));
+    ledger.settle_submit(
+        "sub-2",
+        &Ok(json!({ "status": "started", "admission_id": "adm-2" })),
+    );
     assert!(
         !path.exists() && !is_held(&ledger),
         "a later completion does not hide ours"
@@ -213,9 +227,38 @@ fn a_record_whose_turn_cannot_finish_here_ignores_replies_and_completions() {
     let home = TempDir::new().expect("tempdir");
     let path = home.path().join(OWNED_RECORD);
     let (ledger, _) = settle(home.path(), Outcome::Unknown);
-    ledger.settle_submit(&Ok(json!({ "status": "terminal" })));
+    ledger.settle_submit("sub-1", &Ok(json!({ "status": "terminal" })));
     ledger.complete(&complete("s-1", None));
     assert!(path.exists() && is_held(&ledger));
+}
+
+#[test]
+fn a_reply_settles_only_the_turn_it_was_sent_for() {
+    let home = TempDir::new().expect("tempdir");
+    let state = owned_state(home.path());
+    let path = home.path().join(OWNED_RECORD);
+    let ledger = TurnLedger::default();
+    ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
+    ledger.complete(&complete("s-1", None));
+    ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
+    let refused = RpcError::Rpc {
+        code: 4000,
+        message: "refused".to_owned(),
+    };
+    for late in [
+        Ok(json!({ "status": "started", "admission_id": "adm-1" })),
+        Err(refused),
+    ] {
+        ledger.settle_submit("sub-1", &late);
+    }
+    let admission = ledger.lock().as_ref().and_then(|t| t.admission_id.clone());
+    assert!(admission.is_none() && path.exists(), "{admission:?}");
+    ledger.settle_submit(
+        "sub-2",
+        &Ok(json!({ "status": "started", "admission_id": "adm-2" })),
+    );
+    ledger.complete(&complete("s-1", Some("adm-2")));
+    assert!(!path.exists() && !is_held(&ledger));
 }
 
 #[cfg(unix)]
@@ -320,12 +363,22 @@ fn a_linked_record_is_never_followed() {
     assert!(matches!(read_saved(&target), Saved::Unreadable));
 }
 
+fn read_turn(home: &Path, submission_id: &str) -> TurnRecord {
+    TurnRecord {
+        profile: home.to_string_lossy().into_owned(),
+        session_id: "s-1".to_owned(),
+        submission_id: submission_id.to_owned(),
+        gateway_epoch: None,
+    }
+}
+
 fn settle(home: &Path, outcome: Outcome) -> (TurnLedger, RecoveryView) {
     let target = Target::new(home, false);
     let bytes = b"saved".to_vec();
     fs::write(&target.path, &bytes).expect("write");
     let ledger = TurnLedger::default();
-    ledger.settle(target, Some(bytes), Some("s-1".to_owned()), (outcome, None));
+    let read = Some(read_turn(home, "sub-1"));
+    ledger.settle(target, Some(bytes), read, (outcome, None));
     let view = ledger.view();
     (ledger, view)
 }
@@ -430,4 +483,33 @@ fn a_record_that_cannot_be_dismissed_names_its_file() {
         .expect("records");
     let waiting = "Sending resumes when the previous turn finishes.";
     assert_eq!(ledger.view().lines, [waiting], "a turn in flight says why");
+}
+
+#[test]
+fn recovery_never_replaces_a_turn_sent_whilst_it_asked() {
+    let home = TempDir::new().expect("tempdir");
+    let ledger = TurnLedger::default();
+    ledger
+        .begin(&owned_state(home.path()), "s-1", "sub-2", "e")
+        .expect("records");
+    let held = || {
+        let turn = ledger.lock();
+        turn.as_ref()
+            .map(|turn| (turn.submission_id.clone().unwrap_or_default(), turn.live))
+    };
+    for (read, kept) in [
+        ("sub-1", ("sub-2", true)),
+        ("sub-2", ("sub-2", false)),
+        ("sub-3", ("sub-3", false)),
+    ] {
+        let target = Target::new(home.path(), false);
+        let read = Some(read_turn(home.path(), read));
+        ledger.settle(
+            target,
+            Some(b"read".to_vec()),
+            read,
+            (Outcome::Unknown, None),
+        );
+        assert_eq!(held(), Some((kept.0.to_owned(), kept.1)), "{kept:?}");
+    }
 }

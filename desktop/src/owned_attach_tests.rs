@@ -4,15 +4,19 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::channel;
 use std::time::Duration;
 use std::time::Instant;
 
 use tauri::Manager;
 use tempfile::TempDir;
 
+use crate::engine::EngineState;
 use crate::engine::Resolve;
+use crate::engine::Supervisor;
 use crate::engine::launch_tests::FastClock;
 use crate::rpc::GatewayToken;
 use crate::rpc::mock_server::BlockingMockGateway;
@@ -21,6 +25,7 @@ use crate::rpc::mock_server::MockFaults;
 use crate::rpc::mock_server::SetupMode;
 use crate::state::AppState;
 
+use super::OwnedGateway;
 use super::shutdown;
 use super::start_attached_with_clock;
 use super::tests::StatusLog;
@@ -159,4 +164,43 @@ fn a_smoke_run_neither_attaches_nor_starts_a_gateway() {
         assert_eq!(app.state::<AppState>().gateway_status().state, "standby");
         assert!(with_owned_slot(&app, |slot| slot.supervisor.is_none()));
     }
+}
+
+#[test]
+fn replacing_an_attach_loop_stops_it_after_releasing_the_slot() {
+    let slot = Arc::new(OwnedGateway::new());
+    let (release, released) = channel::<()>();
+    let released = Mutex::new(released);
+    let held: Resolve = Arc::new(move || {
+        let _ = released.lock().expect("release lock").recv();
+        Err("permanent: released".to_owned())
+    });
+    let refused: Resolve = Arc::new(|| Err("permanent: refused".to_owned()));
+    let watched = Arc::clone(&slot);
+    // Like the app's handler, the first loop takes the slot lock on every state change.
+    let first = Supervisor::attach(
+        held,
+        Arc::new(FastClock::default()),
+        Arc::new(move |_: &EngineState| drop(watched.inner.lock())),
+    );
+    let second = Supervisor::attach(
+        refused,
+        Arc::new(FastClock::default()),
+        Arc::new(|_: &EngineState| {}),
+    );
+    let installer = Arc::clone(&slot);
+    let (done, finished) = channel();
+    std::thread::spawn(move || {
+        let both = installer.install_supervisor(first) && installer.install_supervisor(second);
+        let _ = done.send(both);
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    release.send(()).expect("release the first loop");
+    let installed = finished.recv_timeout(Duration::from_secs(5));
+    assert_eq!(
+        installed,
+        Ok(true),
+        "the replaced loop stopped without a deadlock"
+    );
+    slot.shutdown_supervisor();
 }

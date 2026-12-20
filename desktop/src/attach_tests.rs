@@ -76,13 +76,27 @@ fn loopback_origins_parse_and_every_other_host_is_refused() {
         Err("unsupported gateway api_origin scheme".to_owned())
     );
     assert_eq!(
-        parse_loopback_origin("http://127.0.0.1"),
-        Err("gateway api_origin is missing a port".to_owned())
-    );
-    assert_eq!(
         parse_loopback_origin("not a url"),
         Err("invalid gateway api_origin".to_owned())
     );
+}
+
+#[test]
+fn an_explicit_default_port_is_kept_and_a_missing_port_is_refused() {
+    let v4: SocketAddr = "127.0.0.1:80".parse().expect("addr");
+    let v6: SocketAddr = "[::1]:80".parse().expect("addr");
+    assert_eq!(parse_loopback_origin("http://127.0.0.1:80"), Ok(v4));
+    assert_eq!(parse_loopback_origin("ws://127.0.0.1:080/api?a#b"), Ok(v4));
+    assert_eq!(parse_loopback_origin("http://[::1]:80"), Ok(v6));
+    let missing = Err("gateway api_origin is missing a port".to_owned());
+    for origin in [
+        "http://127.0.0.1",
+        "http://127.0.0.1:",
+        "http://[::1]",
+        "http://[::1]/:80",
+    ] {
+        assert_eq!(parse_loopback_origin(origin), missing, "{origin}");
+    }
 }
 
 #[test]

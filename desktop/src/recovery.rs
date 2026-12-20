@@ -201,6 +201,7 @@ struct Held {
     /// The record's exact bytes, or `None` when this window must not remove it.
     bytes: Option<Vec<u8>>,
     session_id: Option<String>,
+    submission_id: Option<String>,
     /// The turn may still finish on a connection; its completion retires the record.
     live: bool,
     admission_id: Option<String>,
@@ -268,6 +269,14 @@ impl TurnLedger {
         RecoveryView { lines, dismissible }
     }
 
+    /// Refuses a turn sent without a record whilst another turn is held.
+    pub(crate) fn ensure_clear(&self) -> Result<(), String> {
+        match *self.lock() {
+            Some(_) => Err(HELD_ERROR.to_owned()),
+            None => Ok(()),
+        }
+    }
+
     /// Records a turn before `prompt.submit`. Refuses whilst another turn is held, and never
     /// replaces a record already on disk.
     pub(crate) fn begin(
@@ -298,6 +307,7 @@ impl TurnLedger {
             target,
             bytes: Some(bytes),
             session_id: Some(session_id.to_owned()),
+            submission_id: Some(submission_id.to_owned()),
             live: true,
             admission_id: None,
             completed: Vec::new(),
@@ -305,12 +315,15 @@ impl TurnLedger {
         Ok(())
     }
 
-    /// Applies the `prompt.submit` reply. A refusal or a finished turn retires the record, as does
-    /// an acknowledgement naming an admission that already completed; any other failure leaves
-    /// the outcome unknown, so the record stays.
-    pub(crate) fn settle_submit(&self, reply: &Result<Value, RpcError>) {
+    /// Applies the `prompt.submit` reply for `submission_id`. A refusal or a finished turn retires
+    /// the record, as does an acknowledgement naming an admission that already completed; any
+    /// other failure leaves the outcome unknown, so the record stays.
+    pub(crate) fn settle_submit(&self, submission_id: &str, reply: &Result<Value, RpcError>) {
         let mut held = self.lock();
-        let Some(turn) = held.as_mut().filter(|turn| turn.live) else {
+        let Some(turn) = held
+            .as_mut()
+            .filter(|turn| turn.live && turn.submission_id.as_deref() == Some(submission_id))
+        else {
             return;
         };
         let settled = match reply {
@@ -346,7 +359,9 @@ impl TurnLedger {
                 turn.completed.truncate(EARLY_COMPLETIONS);
                 false
             }
-            (_, None) => true,
+            // Our admission is known, so a completion naming none is another client's turn.
+            (Some(_), None) => false,
+            (None, None) => true,
         };
         if finished {
             retire(&mut held);
@@ -395,26 +410,37 @@ impl TurnLedger {
         });
         let reply = client.request::<Value>("session.resume", params).await;
         let assessed = assess::classify(&record, reply, client.replay_epoch());
-        self.settle(target, Some(bytes), Some(record.session_id), assessed)
+        self.settle(target, Some(bytes), Some(record), assessed)
     }
 
     fn settle(
         &self,
         target: Target,
         bytes: Option<Vec<u8>>,
-        session_id: Option<String>,
+        record: Option<TurnRecord>,
         (outcome, history): (Outcome, Option<SessionHistory>),
     ) -> Option<SessionHistory> {
         let admission_id = outcome.running_admission();
+        let (session_id, submission_id) = record
+            .map(|record| (record.session_id, record.submission_id))
+            .unzip();
         let turn = Held {
             target,
             bytes: bytes.filter(|_| !outcome.is_unverified()),
             session_id,
+            submission_id,
             live: admission_id.is_some(),
             admission_id,
             completed: Vec::new(),
         };
         let mut held = self.lock();
+        // A turn sent whilst the gateway was asked about this record is newer, so it stays.
+        if held
+            .as_ref()
+            .is_some_and(|newer| newer.live && newer.submission_id != turn.submission_id)
+        {
+            return history;
+        }
         *held = Some(turn);
         if outcome.is_settled() {
             retire(&mut held);
