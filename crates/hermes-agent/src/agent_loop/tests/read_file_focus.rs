@@ -102,12 +102,20 @@ fn unrelated_or_invalid_tool_arguments_do_not_count() {
 }
 
 #[test]
-fn markdown_emphasis_around_the_filename_is_seen_through() {
+fn asterisk_emphasis_around_the_filename_is_seen_through() {
     let messages = turn();
     assert!(!retry(&messages, "The code is in **sample.txt**."));
-    assert!(!retry(&messages, "The code is in _sample.txt_."));
-    assert!(retry(&messages, "The code is in my_sample.txt."));
-    assert!(retry(&messages, "The code is in sample.txt_old."));
+    assert!(!retry(&messages, "The code is in *sample.txt*."));
+    // An underscore can begin or end a different file's name.
+    for other in [
+        "_sample.txt",
+        "sample.txt_",
+        "_sample.txt_",
+        "my_sample.txt",
+    ] {
+        let answer = format!("The code is in {other}.");
+        assert!(retry(&messages, &answer), "{other}");
+    }
 }
 
 #[test]
