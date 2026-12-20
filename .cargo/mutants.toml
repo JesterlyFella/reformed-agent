@@ -50,4 +50,8 @@ exclude_re = [
     "file/similarity\\.rs:.*replace \\|\\| with && in sequence_similarity$",
     "file/similarity\\.rs:.*replace < with <= in trivial_threshold_result$",
     "file/similarity\\.rs:.*replace >= with < in lcs_length$",
+    # Slow mutant: upper_bounds_allow exists to skip the quadratic comparison.
+    # Returning true runs that comparison on the 2,000,000-character test input,
+    # so the run passes its time limit whatever the tests assert.
+    "file/similarity\\.rs:.*replace upper_bounds_allow -> bool with true$",
 ]
