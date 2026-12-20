@@ -78,8 +78,10 @@ static CONFIRM_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// to a bare drive letter (`D:`) or a `/dev/` path. The arguments stop at a
 /// redirection or the next command, so `ruff format . > /dev/null` and
 /// `dotnet format C:\repo\app.sln` do not match.
-const FORMAT_DISK: &str =
-    r"(?i)(?:^|[^\w.-])format(?:\.com|\.exe)?\s+(?:[^\s;&|<>]+\s+)*?(?:[a-z]:(?:\s|$)|/dev/)";
+const FORMAT_DISK: &str = concat!(
+    r#"(?i)(?:^|[^\w.-])format(?:\.com|\.exe)?["']?\s+"#,
+    r#"(?:[^\s;&|<>]+\s+)*?["']?(?:[a-z]:(?:[\s"';&|<>)]|$)|/dev/)"#,
+);
 
 static HARDLINE_RM_PROTECTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
