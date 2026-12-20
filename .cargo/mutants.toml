@@ -42,4 +42,12 @@ exclude_re = [
     "models_dev/cache\\.rs:(36|51):.*replace \\| with & in unix_no_follow_nonblock_flags$",
     "models_dev/cache\\.rs:.*replace match guard e\\.kind\\(\\) == .* with (true|false) in load$",
     "models_dev/cache\\.rs:.*replace == with != in load$",
+    # Equivalent mutants in the fuzzy-patch similarity helpers:
+    # - sequence_similarity's 2 empty-input `||` checks are fast paths; with `&&`
+    #   the trimmed and LCS paths compute the same ratio for an empty side.
+    # - trivial_threshold_result: an out-of-range threshold is never exactly 0.0.
+    # - lcs_length: swapping outer and inner leaves the LCS length unchanged.
+    "file/similarity\\.rs:.*replace \\|\\| with && in sequence_similarity$",
+    "file/similarity\\.rs:.*replace < with <= in trivial_threshold_result$",
+    "file/similarity\\.rs:.*replace >= with < in lcs_length$",
 ]
