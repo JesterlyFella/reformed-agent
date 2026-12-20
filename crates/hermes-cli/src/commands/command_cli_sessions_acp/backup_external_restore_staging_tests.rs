@@ -309,8 +309,16 @@ fn s14_unix_explicit_mode_000_is_preserved_for_non_secret_while_secret_uses_0600
     target_os = "linux",
     target_os = "android",
     target_os = "freebsd",
+    target_os = "emscripten",
+    target_os = "fuchsia",
+    target_os = "l4re",
+    target_os = "redox",
     target_vendor = "apple",
-    target_os = "netbsd"
+    target_os = "netbsd",
+    target_os = "aix",
+    target_os = "cygwin",
+    target_os = "illumos",
+    target_os = "solaris"
 ))]
 #[test]
 fn s15_restores_beneath_search_only_ancestor_directory() {

@@ -27,19 +27,43 @@ fn current_euid() -> u32 {
 
 fn dir_open_flags() -> OFlags {
     // Traversing an ancestor needs search permission, even when listing it is forbidden.
-    #[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
-    let access = OFlags::PATH;
-    #[cfg(any(target_vendor = "apple", target_os = "netbsd"))]
-    let access = OFlags::from_bits_retain(libc::O_SEARCH as u32);
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "emscripten",
+        target_os = "fuchsia",
+        target_os = "l4re",
+        target_os = "redox"
+    ))]
+    use libc::O_PATH as ACCESS;
+    #[cfg(any(
+        target_vendor = "apple",
+        target_os = "netbsd",
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "illumos",
+        target_os = "solaris"
+    ))]
+    use libc::O_SEARCH as ACCESS;
+    // Without either flag, keep the descriptor walk and fail closed on unreadable directories.
     #[cfg(not(any(
         target_os = "linux",
         target_os = "android",
         target_os = "freebsd",
+        target_os = "emscripten",
+        target_os = "fuchsia",
+        target_os = "l4re",
+        target_os = "redox",
         target_vendor = "apple",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "aix",
+        target_os = "cygwin",
+        target_os = "illumos",
+        target_os = "solaris"
     )))]
-    let access = OFlags::RDONLY;
-    access | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
+    use libc::O_RDONLY as ACCESS;
+    OFlags::from_bits_retain(ACCESS as u32) | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC
 }
 
 fn is_symlink_dir_error(parent: &OwnedFd, name: &OsStr, err: Errno) -> bool {

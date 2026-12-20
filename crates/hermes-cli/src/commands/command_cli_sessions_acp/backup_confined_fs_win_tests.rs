@@ -90,16 +90,14 @@ fn temp_creation_and_rename_failures_are_reported() {
     // A rename never replaces a directory.
     let parent = ensure_confined_dir(&root, Path::new("")).unwrap();
     let tmp_file = create_sibling_temp_file(&parent).unwrap();
-    let err =
-        rename_handle_in_same_dir(&parent, &tmp_file, OsStr::new("occupied"), true).unwrap_err();
+    let err = rename_handle_in_same_dir(&parent, &tmp_file, OsStr::new("occupied")).unwrap_err();
     assert!(
         matches!(&err, ConfinedFsError::Extract(e) if e.to_string().contains("rename temp file failed")),
         "{err:?}"
     );
     // Nor does a rename for an absent leaf replace a file.
-    let err =
-        rename_handle_in_same_dir(&parent, &tmp_file, OsStr::new("plain.txt"), false).unwrap_err();
-    mark_delete_on_close(&tmp_file);
+    let err = rename_handle_in_same_dir(&parent, &tmp_file, OsStr::new("plain.txt")).unwrap_err();
+    mark_delete_on_close(&tmp_file).unwrap();
     drop(tmp_file);
     assert!(
         matches!(&err, ConfinedFsError::Extract(e) if e.to_string().contains("rename temp file failed")),
@@ -150,6 +148,172 @@ fn check_changed_destination(replace: bool) {
         std::fs::read_dir(root).unwrap().count(),
         1 + usize::from(replace)
     );
+}
+
+#[test]
+fn checked_leaf_cannot_be_moved_before_it_is_saved() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let parent = ensure_confined_dir(&root, Path::new("")).unwrap();
+    let leaf = OsStr::new("original.txt");
+    let target = root.join(leaf);
+    std::fs::write(&target, b"original").unwrap();
+    let checked = inspect_existing_leaf(&parent, leaf, true).unwrap().unwrap();
+    let moved = root.join("moved.txt");
+    let err = std::fs::rename(&target, &moved).unwrap_err();
+    assert_eq!(err.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
+    drop(checked);
+    std::fs::rename(&target, &moved).unwrap();
+    assert_eq!(std::fs::read(moved).unwrap(), b"original");
+}
+
+#[test]
+fn a_destination_replaced_after_the_final_check_is_preserved() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap().join("nested");
+    std::fs::create_dir(&root).unwrap();
+    let parent = ensure_confined_dir(&root, Path::new("")).unwrap();
+    let leaf = OsStr::new("old.txt");
+    let target = root.join(leaf);
+    std::fs::write(&target, b"original").unwrap();
+    let staged = create_sibling_temp_file(&parent).unwrap();
+    let original = inspect_existing_leaf(&parent, leaf, false)
+        .unwrap()
+        .unwrap();
+    let saved = save_existing_leaf(&parent, leaf, &original, &staged).unwrap();
+    assert_eq!(file_identity_from_handle(&saved.file).unwrap(), original.id);
+    std::fs::write(&target, b"competitor").unwrap();
+    let err = publish_staged(&parent, &staged, leaf, Some(&saved), &target).unwrap_err();
+    let ConfinedFsError::Extract(err) = err else {
+        panic!("expected a recovery path")
+    };
+    let recovery = root.join(saved.name);
+    assert!(err.to_string().contains(&format!("{recovery:?}")));
+    assert!(err.to_string().contains(&format!("{target:?}")));
+    assert_eq!(std::fs::read(target).unwrap(), b"competitor");
+    drop(saved.file);
+    drop(staged);
+    assert_eq!(std::fs::read(recovery).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
+fn failed_publication_restores_the_original_name_when_free() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let parent = ensure_confined_dir(&root, Path::new("")).unwrap();
+    let leaf = OsStr::new("old.txt");
+    let target = root.join(leaf);
+    std::fs::write(&target, b"original").unwrap();
+    let original = inspect_existing_leaf(&parent, leaf, false)
+        .unwrap()
+        .unwrap();
+    let staged = create_sibling_temp_file(&parent).unwrap();
+    let saved = save_existing_leaf(&parent, leaf, &original, &staged).unwrap();
+    mark_delete_on_close(&staged).unwrap();
+    drop(staged);
+    // The inspection handle lacks DELETE access, so publishing it must fail.
+    let err = publish_staged(&parent, &original.file, leaf, Some(&saved), &target).unwrap_err();
+    assert!(
+        matches!(err, ConfinedFsError::Extract(err) if err.to_string().contains("rename temp file failed"))
+    );
+    drop(saved);
+    assert_eq!(std::fs::read(target).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
+fn cleanup_failure_reports_both_paths_and_keeps_the_published_file() {
+    use std::io::Write;
+
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let parent = ensure_confined_dir(&root, Path::new("")).unwrap();
+    let target = root.join("old.txt");
+    let recovery = root.join("saved.original");
+    std::fs::write(&recovery, b"original").unwrap();
+    // A read handle cannot mark the saved file for deletion.
+    let saved = SavedLeaf {
+        file: File::open(&recovery).unwrap(),
+        name: "saved.original".to_string(),
+    };
+    let mut staged = create_sibling_temp_file(&parent).unwrap();
+    staged.write_all(b"restored").unwrap();
+    let err = publish_staged(
+        &parent,
+        &staged,
+        OsStr::new("old.txt"),
+        Some(&saved),
+        &target,
+    )
+    .unwrap_err();
+    let ConfinedFsError::Extract(err) = err else {
+        panic!("expected a cleanup error")
+    };
+    assert!(err.to_string().contains(&format!("{recovery:?}")));
+    assert!(err.to_string().contains(&format!("{target:?}")));
+    drop(staged);
+    assert_eq!(std::fs::read(target).unwrap(), b"restored");
+    assert_eq!(std::fs::read(recovery).unwrap(), b"original");
+}
+
+#[test]
+fn replacement_reports_the_original_identity_and_removes_the_saved_file() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let old = write(&root, "old.txt").unwrap();
+    let new = write(&root, "old.txt").unwrap();
+    assert_eq!(new.previous_id, Some(old.current_id.clone()));
+    assert_ne!(new.current_id, old.current_id);
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
+}
+
+#[test]
+fn staging_respects_permissions_tightened_during_the_read() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let target = root.join("old.txt");
+    std::fs::write(&target, b"original").unwrap();
+    let initial = dacl_of(&target);
+    let mut updated = String::new();
+    let mut reader = HookReader {
+        hook: Some(|| {
+            let handle = OpenOptions::new()
+                .access_mode(READ_CONTROL | WRITE_DAC)
+                .open(&target)
+                .unwrap();
+            restrict_to_owner(&handle).unwrap();
+            updated = dacl_of(&target);
+        }),
+        data: b"restored",
+    };
+    write_confined_file(
+        &root,
+        Path::new("old.txt"),
+        &mut reader,
+        RestoredFileMeta::default(),
+    )
+    .unwrap();
+    assert_ne!(initial, updated);
+    assert_eq!(dacl_of(&target), updated);
+    assert_eq!(std::fs::read(target).unwrap(), b"restored");
+}
+
+#[test]
+fn read_only_destination_stays_in_place() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let target = root.join("old.txt");
+    std::fs::write(&target, b"original").unwrap();
+    let original = target.metadata().unwrap().permissions();
+    let mut protected = original.clone();
+    protected.set_readonly(true);
+    std::fs::set_permissions(&target, protected).unwrap();
+    let result = write(&root, "old.txt");
+    std::fs::set_permissions(&target, original).unwrap();
+    assert!(matches!(result, Err(ConfinedFsError::Extract(_))));
+    assert_eq!(std::fs::read(target).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 1);
 }
 
 #[test]
