@@ -407,6 +407,7 @@ fn test_format_requires_confirmation_only_for_a_drive_or_device() {
         "echo ok\nformat d:",
         "nvme format /dev/nvme0n1",
         "nvme format -s1 /dev/nvme0n1",
+        "nvme format 2>/dev/null /dev/nvme0n1",
         "Format-Volume -DriveLetter D",
     ] {
         assert_eq!(
@@ -429,6 +430,7 @@ fn test_format_requires_confirmation_only_for_a_drive_or_device() {
         "ruff format . 2>/dev/null",
         "ruff format . && cat /dev/null",
         "ruff format .; ls /dev/",
+        "ruff format .\nls /dev/null",
         r"dotnet format C:\repo\app.sln",
         "echo format the notes",
     ] {
@@ -449,6 +451,7 @@ fn test_colon_before_a_dev_redirect_is_not_denied() {
         ": > /dev/null",
         "echo done: > /dev/null",
         "echo warning: >/dev/stderr",
+        "echo info: >/dev/stdout",
     ] {
         assert_eq!(
             check_approval(command),
@@ -456,7 +459,18 @@ fn test_colon_before_a_dev_redirect_is_not_denied() {
             "a colon before a /dev/ redirect is harmless for {command:?}"
         );
     }
-    for command in [":(){ :|:& };:", ": > /dev/sda", "echo x: > /dev/nvme0n1"] {
+    for command in [
+        ":(){ :|:& };:",
+        ": > /dev/sda",
+        "echo x: > /dev/nvme0n1",
+        "echo x: > /dev/vda",
+        "echo x: > /dev/xvda1",
+        "echo x: > /dev/mmcblk0",
+        "echo x: > /dev/mmcblk0p1",
+        "echo x: > /dev/mapper/data",
+        "echo x: > /dev/disk/by-id/data",
+        "echo x: > /dev/null; echo y: > /dev/other",
+    ] {
         assert_eq!(
             check_approval(command),
             ApprovalDecision::Denied,

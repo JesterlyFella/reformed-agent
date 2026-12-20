@@ -28,11 +28,7 @@ static CONFIRM_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         // Process killing
         Regex::new(r"(?i)\bkill\s+-9\b").unwrap(),
         Regex::new(r"(?i)\bkillall\s+(?:-[A-Za-z]*9|-[A-Za-z]*KILL|-[A-Za-z]*SIGKILL|-s\s+(?:9|KILL)|-r\b)").unwrap(),
-        // Disk operations. `format` counts only as its own word aimed at a
-        // drive letter or a device (`format D:`, `nvme format /dev/nvme0n1`):
-        // the bare word also sits in `git log --format=%H`, `clang-format`
-        // and `ruff format .`, which are not disk operations.
-        Regex::new(FORMAT_DISK).unwrap(),
+        // Disk operations. The command reader checks format targets before line folding.
         Regex::new(r"(?i)\bformat-volume\b").unwrap(),
         Regex::new(r"(?is)\bdd\s+.*(?:if=/dev/|of=)").unwrap(),
         Regex::new(r"(?i)\bchmod\s+(?:-[A-Za-z]*R[A-Za-z]*\s+|--recursive\s+)?777\s").unwrap(),
@@ -78,10 +74,16 @@ static CONFIRM_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// to a bare drive letter (`D:`) or a `/dev/` path. The arguments stop at a
 /// redirection or the next command, so `ruff format . > /dev/null` and
 /// `dotnet format C:\repo\app.sln` do not match.
-const FORMAT_DISK: &str = concat!(
-    r#"(?i)(?:^|[^\w.-])format(?:\.com|\.exe)?["']?\s+"#,
-    r#"(?:[^\s;&|<>]+\s+)*?["']?(?:[a-z]:(?:[\s"';&|<>)]|$)|/dev/)"#,
-);
+static FORMAT_DISK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"(?i)(?:^|[^\w.-])format(?:\.com|\.exe)?["']?\s+"#,
+        r#"(?:[^\s;&|<>]+\s+)*?["']?(?:[a-z]:(?:[\s"';&|<>)]|$)|/dev/)"#,
+    ))
+    .unwrap()
+});
+
+static COLON_DEVICE_REDIRECT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i):\s*>\s*(/dev/[^\s;&|<>]*)").unwrap());
 
 static HARDLINE_RM_PROTECTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -90,7 +92,10 @@ static HARDLINE_RM_PROTECTED_PATH: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-static BLOCK_DEVICE_PATH: &str = r"/dev/(?:sd[a-z]\d*|hd[a-z]\d*|nvme\d+n\d+(?:p\d+)?)\b";
+static BLOCK_DEVICE_PATH: &str = concat!(
+    r"/dev/(?:(?:sd|hd|vd|xvd)[a-z]+\d*|",
+    r"(?:nvme\d+n\d+|mmcblk\d+)(?:p\d+)?)\b",
+);
 
 static HARDLINE_MKFS_BLOCK_DEVICE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
