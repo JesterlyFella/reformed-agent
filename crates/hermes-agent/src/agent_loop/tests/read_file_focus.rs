@@ -100,3 +100,22 @@ fn unrelated_or_invalid_tool_arguments_do_not_count() {
         assert!(retry(&messages, ANSWER), "{name}, {arguments}");
     }
 }
+
+#[test]
+fn markdown_emphasis_around_the_filename_is_seen_through() {
+    let messages = turn();
+    assert!(!retry(&messages, "The code is in **sample.txt**."));
+    assert!(!retry(&messages, "The code is in _sample.txt_."));
+    assert!(retry(&messages, "The code is in my_sample.txt."));
+    assert!(retry(&messages, "The code is in sample.txt_old."));
+}
+
+#[test]
+fn a_read_result_without_call_id_or_content_does_not_count() {
+    let mut messages = turn();
+    messages[2].tool_call_id = None;
+    assert!(retry(&messages, ANSWER));
+    let mut messages = turn();
+    messages[2].content = None;
+    assert!(retry(&messages, ANSWER));
+}

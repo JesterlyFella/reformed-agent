@@ -49,10 +49,12 @@ fn answer_names_requested_read(messages: &[Message], answer: &str) -> bool {
     let user = latest_user_content(messages).unwrap_or_default();
     let names_file = |text: &str, path: &str| {
         text.match_indices(path).any(|(at, _)| {
-            // Keep leading dots and internal spaces, even inside quotes.
-            let before = text[..at].trim_end_matches(['`', '\'', '"', '(', '[']);
-            let after = text[at + path.len()..]
-                .trim_start_matches(['`', '\'', '"', ')', ']', ',', ';', ':', '.', '?', '!']);
+            // Keep leading dots and internal spaces, even inside quotes or
+            // Markdown emphasis.
+            let before = text[..at].trim_end_matches(['`', '\'', '"', '(', '[', '*', '_']);
+            let after = text[at + path.len()..].trim_start_matches([
+                '`', '\'', '"', ')', ']', ',', ';', ':', '.', '?', '!', '*', '_',
+            ]);
             before.chars().next_back().is_none_or(char::is_whitespace)
                 && after.chars().next().is_none_or(char::is_whitespace)
         })
