@@ -27,4 +27,15 @@ exclude_re = [
     "error_body_reset\\.rs:.*replace > with >= in positive_duration_until",
     "sse_buffer\\.rs:.*replace SseEvents::next -> .* with Some\\(Ok\\(",
     "sse_buffer\\.rs:.*replace \\+ with \\* in SseBuffer::push$",
+    # models_dev/cache.rs (hermes-intelligence):
+    # - unix_no_follow_nonblock_flags: `|` to `^` is equivalent, as O_NOFOLLOW and
+    #   O_NONBLOCK share no bits. Lines 36 (Linux on arm, aarch64 and powerpc) and
+    #   51 (macOS and the BSDs) are not compiled on the x86_64 Linux runner; there
+    #   unix_no_follow_nonblock_flags_sets_both_flags catches their `|` to `&`.
+    # - load: the NotFound guard only decides whether a debug line is logged; every
+    #   read error returns None.
+    "models_dev/cache\\.rs:.*replace \\| with \\^ in unix_no_follow_nonblock_flags$",
+    "models_dev/cache\\.rs:(36|51):.*replace \\| with & in unix_no_follow_nonblock_flags$",
+    "models_dev/cache\\.rs:.*replace match guard e\\.kind\\(\\) == .* with (true|false) in load$",
+    "models_dev/cache\\.rs:.*replace == with != in load$",
 ]

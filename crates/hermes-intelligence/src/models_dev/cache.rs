@@ -291,4 +291,47 @@ mod tests {
         std::os::unix::fs::symlink(&target, &link).expect("create symlink");
         assert!(load(&link).is_none());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_no_follow_nonblock_flags_sets_both_flags() {
+        // O_NONBLOCK is 0o4000 on Linux and 0x0004 on macOS and the BSDs.
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let nonblock = 0o4000;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let nonblock = 0x0004;
+        let flags = unix_no_follow_nonblock_flags();
+        assert_eq!(flags & nonblock, nonblock);
+        assert_eq!(flags.count_ones(), 2, "O_NOFOLLOW must be set as well");
+    }
+
+    #[test]
+    fn max_cache_bytes_is_32_mib() {
+        assert_eq!(MAX_CACHE_BYTES, 33_554_432);
+    }
+
+    #[test]
+    fn validate_cache_file_info_accepts_up_to_the_cap() {
+        assert!(validate_cache_file_info(true, 15, 16).is_ok());
+        assert!(validate_cache_file_info(true, 16, 16).is_ok());
+        let err = validate_cache_file_info(true, 17, 16).expect_err("over the cap fails");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn read_cache_reader_accepts_payload_up_to_the_cap() {
+        let under = read_cache_reader(&b"abc"[..], 4).expect("under the cap");
+        assert_eq!(under, b"abc");
+        let at = read_cache_reader(&b"abcd"[..], 4).expect("at the cap");
+        assert_eq!(at, b"abcd");
+        let err = read_cache_reader(&b"abcde"[..], 4).expect_err("over the cap fails");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn ensure_parent_dir_maps_empty_parent_to_current_dir() {
+        // `Path::new("cache.json").parent()` is `Some("")`, which must become ".".
+        let dir = ensure_parent_dir(Path::new("cache.json")).expect("bare name resolves");
+        assert_eq!(dir, Path::new("."));
+    }
 }
