@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::Sender;
 use std::sync::mpsc::channel;
+use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -25,7 +27,7 @@ use crate::rpc::mock_server::MockFaults;
 use crate::rpc::mock_server::SetupMode;
 use crate::state::AppState;
 
-use super::OwnedGateway;
+use super::attach_loop_takes_connect;
 use super::shutdown;
 use super::start_attached_with_clock;
 use super::tests::StatusLog;
@@ -109,6 +111,19 @@ fn attach_mode_connects_with_the_ticket_and_reattaches_after_a_loss() {
 }
 
 #[test]
+fn a_state_without_a_gateway_cannot_claim_a_run_or_publish_connecting() {
+    let app = build_app(AppState::new(true, false, None));
+    let status = app.state::<AppState>().gateway_status();
+    with_owned_slot(&app, |slot| {
+        slot.active_run = 7;
+        slot.connected_gen = 3;
+        assert!(super::begin_connect(app.handle(), slot, &EngineState::Starting).is_none());
+        assert_eq!((slot.active_run, slot.connected_gen), (7, 3));
+    });
+    assert_eq!(app.state::<AppState>().gateway_status(), status);
+}
+
+#[test]
 fn a_stopped_attach_loop_restarts_on_connect() {
     let (server, _temp, app, calls, _) = attach_fixture(TICKET, 1);
     let state = || app.state::<AppState>().gateway_status();
@@ -124,6 +139,67 @@ fn a_stopped_attach_loop_restarts_on_connect() {
     assert!(restarted.starts_with("Reconnecting"), "{restarted}");
     wait_for("the reattachment", || state().state == "connected");
     assert_eq!(state().endpoint.as_deref(), Some(server.url.as_str()));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    shutdown(app.handle());
+}
+
+/// Hold the old loop's final callback so another command can race the join.
+fn pause_restart(
+    app: &tauri::App<tauri::test::MockRuntime>,
+) -> (Sender<()>, JoinHandle<Option<bool>>) {
+    wait_for("the initial refusal", || {
+        app.state::<AppState>().gateway_status().state == "stopped"
+    });
+    let (waiting, ready) = channel();
+    let (release, paused) = channel();
+    let paused = Mutex::new(paused);
+    let old = Supervisor::attach(
+        Arc::new(|| Err("permanent: stopped".to_owned())),
+        Arc::new(FastClock::default()),
+        Arc::new(move |state| {
+            if matches!(state, EngineState::Stopped { .. }) {
+                waiting.send(()).expect("waiting");
+                let _ = paused
+                    .lock()
+                    .expect("pause")
+                    .recv_timeout(Duration::from_secs(8));
+            }
+        }),
+    );
+    ready.recv_timeout(Duration::from_secs(4)).expect("stopped");
+    drop(with_owned_slot(app, |slot| slot.supervisor.replace(old)));
+    let handle = app.handle().clone();
+    let first = std::thread::spawn(move || attach_loop_takes_connect(&handle));
+    wait_for("the reserved restart", || {
+        with_owned_slot(app, |slot| slot.supervisor.is_none())
+    });
+    (release, first)
+}
+
+#[test]
+fn shutdown_during_a_restart_prevents_a_new_attach_loop() {
+    let (_server, _temp, app, calls, _) = attach_fixture(TICKET, 1);
+    let (release, first) = pause_restart(&app);
+    shutdown(app.handle());
+    release.send(()).expect("release");
+    assert_eq!(first.join().expect("first Connect"), Some(false));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(with_owned_slot(&app, |slot| {
+        slot.stopped && slot.supervisor.is_none() && slot.attach.is_none()
+    }));
+}
+
+#[test]
+fn another_window_cannot_dial_while_a_stopped_loop_is_being_joined() {
+    let (_server, _temp, app, calls, _) = attach_fixture(TICKET, 1);
+    let (release, first) = pause_restart(&app);
+    let second = attach_loop_takes_connect(app.handle());
+    release.send(()).expect("release");
+    assert_eq!(first.join().expect("first Connect"), Some(true));
+    assert_eq!(second, Some(false));
+    wait_for("one reattachment", || {
+        app.state::<AppState>().gateway_status().state == "connected"
+    });
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     shutdown(app.handle());
 }
@@ -164,43 +240,4 @@ fn a_smoke_run_neither_attaches_nor_starts_a_gateway() {
         assert_eq!(app.state::<AppState>().gateway_status().state, "standby");
         assert!(with_owned_slot(&app, |slot| slot.supervisor.is_none()));
     }
-}
-
-#[test]
-fn replacing_an_attach_loop_stops_it_after_releasing_the_slot() {
-    let slot = Arc::new(OwnedGateway::new());
-    let (release, released) = channel::<()>();
-    let released = Mutex::new(released);
-    let held: Resolve = Arc::new(move || {
-        let _ = released.lock().expect("release lock").recv();
-        Err("permanent: released".to_owned())
-    });
-    let refused: Resolve = Arc::new(|| Err("permanent: refused".to_owned()));
-    let watched = Arc::clone(&slot);
-    // Like the app's handler, the first loop takes the slot lock on every state change.
-    let first = Supervisor::attach(
-        held,
-        Arc::new(FastClock::default()),
-        Arc::new(move |_: &EngineState| drop(watched.inner.lock())),
-    );
-    let second = Supervisor::attach(
-        refused,
-        Arc::new(FastClock::default()),
-        Arc::new(|_: &EngineState| {}),
-    );
-    let installer = Arc::clone(&slot);
-    let (done, finished) = channel();
-    std::thread::spawn(move || {
-        let both = installer.install_supervisor(first) && installer.install_supervisor(second);
-        let _ = done.send(both);
-    });
-    std::thread::sleep(Duration::from_millis(100));
-    release.send(()).expect("release the first loop");
-    let installed = finished.recv_timeout(Duration::from_secs(5));
-    assert_eq!(
-        installed,
-        Ok(true),
-        "the replaced loop stopped without a deadlock"
-    );
-    slot.shutdown_supervisor();
 }

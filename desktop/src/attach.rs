@@ -34,19 +34,18 @@ pub fn parse_loopback_origin(origin: &str) -> Result<SocketAddr, String> {
     }
     let port = url
         .port()
-        .or_else(|| url.port_or_known_default().filter(|_| names_port(origin)))
+        .or_else(|| explicit_default_port(origin))
         .ok_or("gateway api_origin is missing a port")?;
     let ip = loopback_ip(url.host()).ok_or(NON_LOOPBACK)?;
     Ok(SocketAddr::new(ip, port))
 }
 
-/// Whether `origin`'s authority ends in a port; `Url` hides one equal to the scheme's default.
-fn names_port(origin: &str) -> bool {
-    let rest = origin.split_once("://").map_or(origin, |(_, rest)| rest);
-    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or(rest);
-    authority
-        .rsplit_once(':')
-        .is_some_and(|(_, port)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+/// URL parsing removes an explicit default port. Only the authority can supply it.
+fn explicit_default_port(origin: &str) -> Option<u16> {
+    let rest = origin.split_once(':')?.1.strip_prefix("//")?;
+    let authority = rest.split(['/', '\\', '?', '#']).next()?;
+    let (_, port) = authority.rsplit_once(':')?;
+    port.parse().ok().filter(|port| *port == 80)
 }
 
 fn loopback_ip(host: Option<url::Host<&str>>) -> Option<IpAddr> {

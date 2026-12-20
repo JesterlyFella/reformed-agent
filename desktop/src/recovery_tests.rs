@@ -14,7 +14,6 @@ use crate::state::AppState;
 
 use super::EARLY_COMPLETIONS;
 use super::MAX_ID_BYTES;
-use super::MAX_RECORD_BYTES;
 use super::OWNED_RECORD;
 use super::Outcome;
 use super::RecoveryView;
@@ -22,7 +21,6 @@ use super::SHARED_RECORD;
 use super::Saved;
 use super::Target;
 use super::TurnLedger;
-use super::TurnRecord;
 use super::assess::Running;
 use super::read_saved;
 
@@ -67,7 +65,7 @@ fn the_record_holds_identifiers_only_in_this_profile_home() {
             &shared_state(home.path()),
             "s-1",
             "desktop-sub-1",
-            "epoch-a",
+            Some("epoch-a"),
         )
         .expect("first turn records");
     let saved: Value = serde_json::from_slice(
@@ -80,7 +78,12 @@ fn the_record_holds_identifiers_only_in_this_profile_home() {
 
     let owned_home = TempDir::new().expect("tempdir");
     TurnLedger::default()
-        .begin(&owned_state(owned_home.path()), "s-1", "desktop-sub-1", "e")
+        .begin(
+            &owned_state(owned_home.path()),
+            "s-1",
+            "desktop-sub-1",
+            Some("e"),
+        )
         .expect("owned turn records");
     let owned: Value = serde_json::from_slice(
         &fs::read(owned_home.path().join(OWNED_RECORD)).expect("owned record"),
@@ -90,7 +93,7 @@ fn the_record_holds_identifiers_only_in_this_profile_home() {
 
     let no_home = TurnLedger::default();
     no_home
-        .begin(&AppState::new(false, false, None), "s", "sub", "e")
+        .begin(&AppState::new(false, false, None), "s", "sub", Some("e"))
         .expect("no profile, no record");
     assert!(!is_held(&no_home));
 }
@@ -101,7 +104,7 @@ fn the_record_is_readable_by_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let home = TempDir::new().expect("tempdir");
     TurnLedger::default()
-        .begin(&owned_state(home.path()), "s-1", "desktop-sub-1", "e")
+        .begin(&owned_state(home.path()), "s-1", "desktop-sub-1", Some("e"))
         .expect("records");
     let meta = fs::metadata(home.path().join(OWNED_RECORD)).expect("metadata");
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
@@ -113,10 +116,10 @@ fn a_held_or_existing_record_blocks_the_next_turn() {
     let state = owned_state(home.path());
     let ledger = TurnLedger::default();
     ledger
-        .begin(&state, "s-1", "desktop-sub-1", "e")
+        .begin(&state, "s-1", "desktop-sub-1", Some("e"))
         .expect("records");
     let err = ledger
-        .begin(&state, "s-1", "desktop-sub-2", "e")
+        .begin(&state, "s-1", "desktop-sub-2", Some("e"))
         .expect_err("one turn at a time");
     assert!(err.contains("previous turn"), "{err}");
 
@@ -124,7 +127,7 @@ fn a_held_or_existing_record_blocks_the_next_turn() {
     let before = fs::read(&path).expect("record");
     let fresh = TurnLedger::default();
     let err = fresh
-        .begin(&state, "s-9", "desktop-sub-9", "e")
+        .begin(&state, "s-9", "desktop-sub-9", Some("e"))
         .expect_err("an existing record is never replaced");
     assert!(err.contains("Could not record"), "{err}");
     assert_eq!(fs::read(&path).expect("record"), before);
@@ -137,7 +140,9 @@ fn the_submit_reply_settles_refused_and_finished_turns_only() {
     let state = owned_state(home.path());
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
-    ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
+    ledger
+        .begin(&state, "s-1", "sub-1", Some("e"))
+        .expect("records");
     ledger.settle_submit("sub-1", &Err(RpcError::Timeout));
     assert!(
         path.exists(),
@@ -152,7 +157,9 @@ fn the_submit_reply_settles_refused_and_finished_turns_only() {
     ledger.settle_submit("sub-1", &Ok(json!({ "status": "terminal" })));
     assert!(!path.exists() && !is_held(&ledger));
 
-    ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
+    ledger
+        .begin(&state, "s-1", "sub-2", Some("e"))
+        .expect("records");
     let refused = RpcError::Rpc {
         code: 4000,
         message: "refused".to_owned(),
@@ -171,7 +178,7 @@ fn only_the_recorded_turns_completion_retires_it() {
     let ledger = TurnLedger::default();
     ledger.dismiss().expect("nothing held dismisses");
     ledger
-        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .begin(&owned_state(home.path()), "s-1", "sub-1", Some("e"))
         .expect("records");
     ledger.settle_submit(
         "sub-1",
@@ -191,7 +198,10 @@ fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
     let state = owned_state(home.path());
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
-    ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
+    ledger
+        .begin(&state, "s-1", "sub-1", Some("e"))
+        .expect("records");
+    ledger.complete(&complete("s-1", None));
     ledger.complete(&complete("s-1", Some("adm-other")));
     ledger.settle_submit(
         "sub-1",
@@ -201,7 +211,9 @@ fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
     ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(!path.exists());
 
-    ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
+    ledger
+        .begin(&state, "s-1", "sub-2", Some("e"))
+        .expect("records");
     ledger.complete(&complete("s-1", Some("adm-2")));
     ledger.complete(&complete("s-1", Some("adm-other")));
     assert!(path.exists(), "the admission is not known yet");
@@ -214,7 +226,9 @@ fn a_completion_before_the_acknowledgement_retires_only_a_matching_turn() {
         "a later completion does not hide ours"
     );
 
-    ledger.begin(&state, "s-1", "sub-3", "e").expect("records");
+    ledger
+        .begin(&state, "s-1", "sub-3", Some("e"))
+        .expect("records");
     for n in 0..=EARLY_COMPLETIONS {
         ledger.complete(&complete("s-1", Some(format!("adm-{n}").as_str())));
     }
@@ -232,35 +246,6 @@ fn a_record_whose_turn_cannot_finish_here_ignores_replies_and_completions() {
     assert!(path.exists() && is_held(&ledger));
 }
 
-#[test]
-fn a_reply_settles_only_the_turn_it_was_sent_for() {
-    let home = TempDir::new().expect("tempdir");
-    let state = owned_state(home.path());
-    let path = home.path().join(OWNED_RECORD);
-    let ledger = TurnLedger::default();
-    ledger.begin(&state, "s-1", "sub-1", "e").expect("records");
-    ledger.complete(&complete("s-1", None));
-    ledger.begin(&state, "s-1", "sub-2", "e").expect("records");
-    let refused = RpcError::Rpc {
-        code: 4000,
-        message: "refused".to_owned(),
-    };
-    for late in [
-        Ok(json!({ "status": "started", "admission_id": "adm-1" })),
-        Err(refused),
-    ] {
-        ledger.settle_submit("sub-1", &late);
-    }
-    let admission = ledger.lock().as_ref().and_then(|t| t.admission_id.clone());
-    assert!(admission.is_none() && path.exists(), "{admission:?}");
-    ledger.settle_submit(
-        "sub-2",
-        &Ok(json!({ "status": "started", "admission_id": "adm-2" })),
-    );
-    ledger.complete(&complete("s-1", Some("adm-2")));
-    assert!(!path.exists() && !is_held(&ledger));
-}
-
 #[cfg(unix)]
 #[test]
 fn a_record_replaced_by_a_link_is_never_removed() {
@@ -269,14 +254,128 @@ fn a_record_replaced_by_a_link_is_never_removed() {
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
     ledger
-        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .begin(&owned_state(home.path()), "s-1", "sub-1", Some("e"))
         .expect("records");
     let outside = elsewhere.path().join("same.json");
     fs::rename(&path, &outside).expect("move the record away");
     std::os::unix::fs::symlink(&outside, &path).expect("link");
-    ledger.complete(&complete("s-1", None));
+    ledger.settle_submit("sub-1", &Ok(json!({ "admission_id": "adm-1" })));
+    ledger.complete(&complete("s-1", Some("adm-1")));
     assert!(fs::symlink_metadata(&path).is_ok() && outside.exists());
     assert!(is_held(&ledger));
+}
+
+#[test]
+fn a_reply_settles_only_the_turn_it_was_sent_for() {
+    let home = TempDir::new().expect("tempdir");
+    let ledger = TurnLedger::default();
+    let state = shared_state(home.path());
+    let path = home.path().join(SHARED_RECORD);
+    ledger
+        .begin(&state, "s-1", "new", Some("e"))
+        .expect("records");
+    let recorded = fs::read(&path).expect("recorded");
+    let refused = RpcError::Rpc {
+        code: 4000,
+        message: "refused".to_owned(),
+    };
+    for late in [
+        Ok(json!({ "status": "started", "admission_id": "adm-1" })),
+        Ok(json!({ "status": "terminal" })),
+        Err(refused),
+    ] {
+        ledger.settle_submit("old", &late);
+    }
+    let admission = ledger.lock().as_ref().and_then(|t| t.admission_id.clone());
+    assert!(admission.is_none(), "{admission:?}");
+    assert!(is_held(&ledger), "the earlier reply cleared the new record");
+    assert_eq!(
+        fs::read(&path).expect("late replies leave the record"),
+        recorded
+    );
+    ledger.settle_submit(
+        "new",
+        &Ok(json!({ "status": "started", "admission_id": "adm-2" })),
+    );
+    ledger.complete(&complete("s-1", Some("adm-2")));
+    assert!(!is_held(&ledger));
+    assert!(!path.exists());
+}
+
+#[test]
+fn late_recovery_preserves_the_new_live_turn() {
+    let home = TempDir::new().expect("tempdir");
+    let target = Target::new(home.path(), true);
+    let ledger = TurnLedger::default();
+    let state = shared_state(home.path());
+    let old = record_json(home.path(), "s-1").to_string().into_bytes();
+    ledger
+        .begin(&state, "s-1", "new", Some("e"))
+        .expect("records");
+    let live = fs::read(&target.path).expect("current turn");
+    for on_disk in [&live, &old] {
+        fs::write(&target.path, on_disk).expect("on disk");
+        ledger.settle(
+            &mut ledger.lock(),
+            target.clone(),
+            Some(old.clone()),
+            Some("s-1".to_owned()),
+            (Outcome::Unknown, None),
+        );
+        assert!(!ledger.view().dismissible, "the new turn is still running");
+    }
+    fs::write(&target.path, live).expect("current record");
+    ledger.settle_submit("new", &Ok(json!({ "status": "terminal" })));
+    assert!(!is_held(&ledger), "the new reply releases the live record");
+}
+
+#[test]
+fn late_recovery_blocks_a_shared_send_over_an_unverified_replacement() {
+    let home = TempDir::new().expect("tempdir");
+    let state = shared_state(home.path());
+    let target = Target::new(home.path(), true);
+    let old = record_json(home.path(), "s-1").to_string().into_bytes();
+    let new = record_json(home.path(), "s-2").to_string();
+    for replacement in [Some(new.as_bytes()), None] {
+        let ledger = TurnLedger::default();
+        if let Some(bytes) = replacement {
+            fs::write(&target.path, bytes).expect("replacement");
+        } else {
+            fs::create_dir(&target.path).expect("unreadable record");
+        }
+        ledger.settle(
+            &mut ledger.lock(),
+            target.clone(),
+            Some(old.clone()),
+            Some("s-1".to_owned()),
+            (Outcome::Settled, None),
+        );
+        assert!(ledger.begin(&state, "s-1", "sub-2", None).is_err());
+        assert!(!ledger.view().lines.is_empty());
+        assert!(ledger.dismiss().is_err());
+        if let Some(bytes) = replacement {
+            assert_eq!(fs::read(&target.path).expect("kept"), bytes);
+            fs::remove_file(&target.path).expect("checked");
+        } else {
+            fs::remove_dir(&target.path).expect("checked");
+        }
+        ledger.dismiss().expect("cleared after checking");
+    }
+}
+
+#[test]
+fn a_completed_turn_does_not_reappear_after_late_recovery() {
+    let home = TempDir::new().expect("tempdir");
+    let ledger = TurnLedger::default();
+    ledger.settle(
+        &mut ledger.lock(),
+        Target::new(home.path(), true),
+        Some(record_json(home.path(), "s-1").to_string().into_bytes()),
+        Some("s-1".to_owned()),
+        (Outcome::Unknown, None),
+    );
+    assert!(!is_held(&ledger));
+    assert!(ledger.view().lines.is_empty());
 }
 
 #[test]
@@ -285,10 +384,11 @@ fn a_record_changed_on_disk_is_left_alone_and_stays_held() {
     let path = home.path().join(OWNED_RECORD);
     let ledger = TurnLedger::default();
     ledger
-        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .begin(&owned_state(home.path()), "s-1", "sub-1", Some("e"))
         .expect("records");
     fs::write(&path, b"replaced by another writer").expect("replace");
-    ledger.complete(&complete("s-1", None));
+    ledger.settle_submit("sub-1", &Ok(json!({ "admission_id": "adm-1" })));
+    ledger.complete(&complete("s-1", Some("adm-1")));
     assert_eq!(
         fs::read(&path).expect("kept"),
         b"replaced by another writer"
@@ -316,9 +416,12 @@ fn untrusted_records_never_reach_the_gateway() {
     fs::write(&target.path, &longest).expect("write");
     assert!(matches!(read_saved(&target), Saved::Valid { .. }));
     let mut largest = valid.as_bytes().to_vec();
-    largest.resize(usize::try_from(MAX_RECORD_BYTES).expect("fits"), b' ');
-    fs::write(&target.path, largest).expect("write");
+    largest.resize(65_536, b' ');
+    fs::write(&target.path, &largest).expect("write");
     assert!(matches!(read_saved(&target), Saved::Valid { .. }));
+    largest.push(b' ');
+    fs::write(&target.path, largest).expect("write");
+    assert!(matches!(read_saved(&target), Saved::Unreadable));
 
     let mut unknown_field = record_json(home.path(), "s-1");
     unknown_field["text"] = json!("the prompt");
@@ -343,11 +446,16 @@ fn untrusted_records_never_reach_the_gateway() {
         );
     }
 
-    let oversized = vec![b' '; usize::try_from(MAX_RECORD_BYTES).expect("fits") + 1];
-    fs::write(&target.path, oversized).expect("write");
-    assert!(matches!(read_saved(&target), Saved::Unreadable));
     fs::remove_file(&target.path).expect("remove");
     fs::create_dir(&target.path).expect("a folder in its place");
+    assert!(matches!(read_saved(&target), Saved::Unreadable));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_directory_profile_is_unreadable_not_absent() {
+    let home = tempfile::NamedTempFile::new().expect("regular file");
+    let target = Target::new(home.path(), true);
     assert!(matches!(read_saved(&target), Saved::Unreadable));
 }
 
@@ -363,22 +471,18 @@ fn a_linked_record_is_never_followed() {
     assert!(matches!(read_saved(&target), Saved::Unreadable));
 }
 
-fn read_turn(home: &Path, submission_id: &str) -> TurnRecord {
-    TurnRecord {
-        profile: home.to_string_lossy().into_owned(),
-        session_id: "s-1".to_owned(),
-        submission_id: submission_id.to_owned(),
-        gateway_epoch: None,
-    }
-}
-
 fn settle(home: &Path, outcome: Outcome) -> (TurnLedger, RecoveryView) {
     let target = Target::new(home, false);
     let bytes = b"saved".to_vec();
     fs::write(&target.path, &bytes).expect("write");
     let ledger = TurnLedger::default();
-    let read = Some(read_turn(home, "sub-1"));
-    ledger.settle(target, Some(bytes), read, (outcome, None));
+    ledger.settle(
+        &mut ledger.lock(),
+        target,
+        Some(bytes),
+        Some("s-1".to_owned()),
+        (outcome, None),
+    );
     let view = ledger.view();
     (ledger, view)
 }
@@ -403,7 +507,13 @@ fn settled_outcomes_retire_the_record_and_report_once() {
     assert_eq!(view.lines, [unsaved, "Reply: kept"]);
     assert!(view.dismissible && !path.exists());
     let later = Target::new(home.path(), false);
-    ledger.settle(later, None, None, (Outcome::Settled, None));
+    ledger.settle(
+        &mut ledger.lock(),
+        later,
+        None,
+        None,
+        (Outcome::Settled, None),
+    );
     assert_eq!(ledger.view(), view, "shown until dismissed");
     ledger.dismiss().expect("dismissal hides it");
     assert_eq!(ledger.view(), RecoveryView::default());
@@ -424,6 +534,7 @@ fn sending_is_never_blocked_without_a_visible_reason() {
             streamed: Some("partial".to_owned()),
         }),
     };
+    assert_eq!(running.running_admission().as_deref(), Some("adm-1"));
     let (ledger, view) = settle(home.path(), running);
     let interrupted = "The previous turn was interrupted. A tool may already have run.";
     let waiting = "Sending resumes when the previous turn finishes.";
@@ -479,37 +590,8 @@ fn a_record_that_cannot_be_dismissed_names_its_file() {
     let ledger = TurnLedger::default();
     fs::remove_file(&path).expect("remove");
     ledger
-        .begin(&owned_state(home.path()), "s-1", "sub-1", "e")
+        .begin(&owned_state(home.path()), "s-1", "sub-1", Some("e"))
         .expect("records");
     let waiting = "Sending resumes when the previous turn finishes.";
     assert_eq!(ledger.view().lines, [waiting], "a turn in flight says why");
-}
-
-#[test]
-fn recovery_never_replaces_a_turn_sent_whilst_it_asked() {
-    let home = TempDir::new().expect("tempdir");
-    let ledger = TurnLedger::default();
-    ledger
-        .begin(&owned_state(home.path()), "s-1", "sub-2", "e")
-        .expect("records");
-    let held = || {
-        let turn = ledger.lock();
-        turn.as_ref()
-            .map(|turn| (turn.submission_id.clone().unwrap_or_default(), turn.live))
-    };
-    for (read, kept) in [
-        ("sub-1", ("sub-2", true)),
-        ("sub-2", ("sub-2", false)),
-        ("sub-3", ("sub-3", false)),
-    ] {
-        let target = Target::new(home.path(), false);
-        let read = Some(read_turn(home.path(), read));
-        ledger.settle(
-            target,
-            Some(b"read".to_vec()),
-            read,
-            (Outcome::Unknown, None),
-        );
-        assert_eq!(held(), Some((kept.0.to_owned(), kept.1)), "{kept:?}");
-    }
 }

@@ -183,11 +183,14 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+fn record_matches(path: &Path, expected: &[u8]) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+        && read_bounded(path).as_deref() == Some(expected)
+}
+
 /// Removes the record only whilst it still holds `expected`; a replacement stays untouched.
 fn remove_if_same(path: &Path, expected: &[u8]) -> bool {
-    let same = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
-        && read_bounded(path).as_deref() == Some(expected);
-    same && fs::remove_file(path).is_ok()
+    record_matches(path, expected) && fs::remove_file(path).is_ok()
 }
 
 fn is_absent(path: &Path) -> bool {
@@ -201,6 +204,7 @@ struct Held {
     /// The record's exact bytes, or `None` when this window must not remove it.
     bytes: Option<Vec<u8>>,
     session_id: Option<String>,
+    /// Only the submission that created this record can settle it from a reply.
     submission_id: Option<String>,
     /// The turn may still finish on a connection; its completion retires the record.
     live: bool,
@@ -269,30 +273,22 @@ impl TurnLedger {
         RecoveryView { lines, dismissible }
     }
 
-    /// Refuses a turn sent without a record whilst another turn is held.
-    pub(crate) fn ensure_clear(&self) -> Result<(), String> {
-        match *self.lock() {
-            Some(_) => Err(HELD_ERROR.to_owned()),
-            None => Ok(()),
-        }
-    }
-
-    /// Records a turn before `prompt.submit`. Refuses whilst another turn is held, and never
-    /// replaces a record already on disk.
+    /// Every connection waits for a held turn. Only a gateway with session authority
+    /// accepts a submission ID and can recover a new record.
     pub(crate) fn begin(
         &self,
         state: &AppState,
         session_id: &str,
         submission_id: &str,
-        epoch: &str,
+        epoch: Option<&str>,
     ) -> Result<(), String> {
-        let Some(target) = Target::for_state(state) else {
-            return Ok(());
-        };
         let mut held = self.lock();
         if held.is_some() {
             return Err(HELD_ERROR.to_owned());
         }
+        let (Some(epoch), Some(target)) = (epoch, Target::for_state(state)) else {
+            return Ok(());
+        };
         let record = TurnRecord {
             profile: target.profile.clone(),
             session_id: session_id.to_owned(),
@@ -306,8 +302,8 @@ impl TurnLedger {
         *held = Some(Held {
             target,
             bytes: Some(bytes),
-            session_id: Some(session_id.to_owned()),
-            submission_id: Some(submission_id.to_owned()),
+            session_id: Some(record.session_id),
+            submission_id: Some(record.submission_id),
             live: true,
             admission_id: None,
             completed: Vec::new(),
@@ -315,9 +311,9 @@ impl TurnLedger {
         Ok(())
     }
 
-    /// Applies the `prompt.submit` reply for `submission_id`. A refusal or a finished turn retires
-    /// the record, as does an acknowledgement naming an admission that already completed; any
-    /// other failure leaves the outcome unknown, so the record stays.
+    /// Applies the `prompt.submit` reply. A refusal or a finished turn retires the record, as does
+    /// an acknowledgement naming an admission that already completed; any other failure leaves
+    /// the outcome unknown, so the record stays.
     pub(crate) fn settle_submit(&self, submission_id: &str, reply: &Result<Value, RpcError>) {
         let mut held = self.lock();
         let Some(turn) = held
@@ -359,9 +355,9 @@ impl TurnLedger {
                 turn.completed.truncate(EARLY_COMPLETIONS);
                 false
             }
-            // Our admission is known, so a completion naming none is another client's turn.
-            (Some(_), None) => false,
-            (None, None) => true,
+            // Only gateways with session authority create records. Their completions
+            // name the admission, even before the acknowledgement arrives.
+            (_, None) => false,
         };
         if finished {
             retire(&mut held);
@@ -391,17 +387,26 @@ impl TurnLedger {
         client: &RpcClient,
     ) -> Option<SessionHistory> {
         let target = Target::for_state(state)?;
-        let (record, bytes) = match read_saved(&target) {
-            Saved::Absent => {
-                *self.lock() = None;
-                return None;
-            }
-            Saved::Valid { record, bytes } => (record, bytes),
-            Saved::Invalid { bytes } => {
-                return self.settle(target, Some(bytes), None, (Outcome::Unknown, None));
-            }
-            Saved::Unreadable => {
-                return self.settle(target, None, None, (Outcome::Unreadable, None));
+        let (record, bytes) = {
+            let mut held = self.lock();
+            match read_saved(&target) {
+                Saved::Absent => {
+                    *held = None;
+                    return None;
+                }
+                Saved::Valid { record, bytes } => (record, bytes),
+                Saved::Invalid { bytes } => {
+                    return self.settle(
+                        &mut held,
+                        target,
+                        Some(bytes),
+                        None,
+                        (Outcome::Unknown, None),
+                    );
+                }
+                Saved::Unreadable => {
+                    return self.settle(&mut held, target, None, None, (Outcome::Unreadable, None));
+                }
             }
         };
         let params = json!({
@@ -410,40 +415,58 @@ impl TurnLedger {
         });
         let reply = client.request::<Value>("session.resume", params).await;
         let assessed = assess::classify(&record, reply, client.replay_epoch());
-        self.settle(target, Some(bytes), Some(record), assessed)
+        self.settle(
+            &mut self.lock(),
+            target,
+            Some(bytes),
+            Some(record.session_id),
+            assessed,
+        )
     }
 
     fn settle(
         &self,
+        held: &mut Option<Held>,
         target: Target,
         bytes: Option<Vec<u8>>,
-        record: Option<TurnRecord>,
+        session_id: Option<String>,
         (outcome, history): (Outcome, Option<SessionHistory>),
     ) -> Option<SessionHistory> {
+        // The previous connection may have finished this turn and started
+        // another whilst session.resume was in flight.
+        if held
+            .as_ref()
+            .is_some_and(|current| current.live && current.bytes != bytes)
+        {
+            return None;
+        }
+        let (outcome, history, session_id) = if session_id.is_some()
+            && !bytes
+                .as_deref()
+                .is_some_and(|saved| record_matches(&target.path, saved))
+        {
+            if held.is_some() || is_absent(&target.path) {
+                return None;
+            }
+            // Another writer replaced the record. Never act on the old reply
+            // or let an unverified turn be bypassed by a shared connection.
+            (Outcome::Unreadable, None, None)
+        } else {
+            (outcome, history, session_id)
+        };
         let admission_id = outcome.running_admission();
-        let (session_id, submission_id) = record
-            .map(|record| (record.session_id, record.submission_id))
-            .unzip();
         let turn = Held {
             target,
             bytes: bytes.filter(|_| !outcome.is_unverified()),
             session_id,
-            submission_id,
+            submission_id: None,
             live: admission_id.is_some(),
             admission_id,
             completed: Vec::new(),
         };
-        let mut held = self.lock();
-        // A turn sent whilst the gateway was asked about this record is newer, so it stays.
-        if held
-            .as_ref()
-            .is_some_and(|newer| newer.live && newer.submission_id != turn.submission_id)
-        {
-            return history;
-        }
         *held = Some(turn);
         if outcome.is_settled() {
-            retire(&mut held);
+            retire(held);
         }
         if let Some(notice) = notice_for(outcome) {
             *self.shown() = Some(notice);

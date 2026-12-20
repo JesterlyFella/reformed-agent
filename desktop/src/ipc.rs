@@ -229,15 +229,20 @@ pub async fn send_message<R: Runtime>(
     let sid = resolve_or_create_session(&client, &state, session_id).await?;
     let submission_id = state.next_op_id("sub");
     let ledger = app.state::<TurnLedger>();
-    let params = if client.has_session_authority() {
-        ledger.begin(&state, &sid, &submission_id, client.replay_epoch())?;
+    let canonical = client.has_session_authority();
+    ledger.begin(
+        &state,
+        &sid,
+        &submission_id,
+        canonical.then(|| client.replay_epoch()),
+    )?;
+    let params = if canonical {
         json!({
             "session_id": sid,
             "text": text,
             "submission_id": submission_id,
         })
     } else {
-        ledger.ensure_clear()?;
         json!({
             "session_id": sid,
             "text": text,
@@ -356,12 +361,12 @@ async fn forward_rpc_event<R: Runtime>(
     let state = app.state::<AppState>();
     match event {
         RpcEvent::Notification(note) => {
-            if note.kind == "message.complete" {
-                app.state::<TurnLedger>().complete(&note);
-            }
             if let Some(stream_event) = accumulator.translate(&note) {
                 state
                     .with_current_connection(generation, || {
+                        if matches!(stream_event, StreamEvent::MessageComplete { .. }) {
+                            app.state::<TurnLedger>().complete(&note);
+                        }
                         let _ = app.emit(CHAT_STREAM_EVENT, &stream_event);
                     })
                     .await;
