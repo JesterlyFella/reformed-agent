@@ -95,13 +95,17 @@ fn is_safe_existing_dir(dir: &Path) -> bool {
     fs::symlink_metadata(dir).is_ok_and(|meta| !is_symlink_or_reparse(&meta) && meta.is_dir())
 }
 
+// A marker or lock can be swapped for a symlink or FIFO after inspection.
+#[cfg(unix)]
+const RECOVERY_OPEN_FLAGS: i32 = libc::O_NOFOLLOW | libc::O_NONBLOCK;
+
 fn open_regular_no_follow(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.custom_flags(RECOVERY_OPEN_FLAGS);
     }
     options.open(path)
 }
@@ -194,9 +198,7 @@ pub(super) fn lock_recovery(dir: &Path) -> io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.mode(0o600).custom_flags(RECOVERY_OPEN_FLAGS);
     }
     let file = options.open(path)?;
     file.try_lock()?;
