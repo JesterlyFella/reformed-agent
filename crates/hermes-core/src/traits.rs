@@ -535,6 +535,75 @@ mod tests {
         );
     }
 
+    struct TextOnlyAdapter {
+        sent: Mutex<Vec<(String, String, Option<ParseMode>)>>,
+    }
+
+    #[async_trait]
+    impl PlatformAdapter for TextOnlyAdapter {
+        async fn start(&self) -> Result<(), GatewayError> {
+            Ok(())
+        }
+
+        async fn stop(&self) -> Result<(), GatewayError> {
+            Ok(())
+        }
+
+        async fn send_message(
+            &self,
+            chat_id: &str,
+            text: &str,
+            parse_mode: Option<ParseMode>,
+        ) -> Result<(), GatewayError> {
+            let entry = (chat_id.to_string(), text.to_string(), parse_mode);
+            self.sent.lock().unwrap().push(entry);
+            Ok(())
+        }
+
+        async fn edit_message(
+            &self,
+            _chat_id: &str,
+            _message_id: &str,
+            _text: &str,
+        ) -> Result<(), GatewayError> {
+            Ok(())
+        }
+
+        async fn send_file(
+            &self,
+            _chat_id: &str,
+            _file_path: &str,
+            _caption: Option<&str>,
+        ) -> Result<(), GatewayError> {
+            Ok(())
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+
+        fn platform_name(&self) -> &str {
+            "text-only"
+        }
+    }
+
+    #[tokio::test]
+    async fn platform_adapter_default_send_image_url_sends_plain_fallback_text() {
+        let adapter = TextOnlyAdapter {
+            sent: Mutex::new(Vec::new()),
+        };
+        let url = "https://example.org/plot.png";
+        adapter
+            .send_image_url("chat-7", url, Some(" Daily chart "))
+            .await
+            .unwrap();
+        let sent = adapter.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "the fallback must send exactly one message");
+        assert_eq!(sent[0].0, "chat-7");
+        assert_eq!(sent[0].1, format!("Daily chart\n{url}"));
+        assert_eq!(sent[0].2, Some(ParseMode::Plain));
+    }
+
     struct DummyTerminal {
         written: Mutex<Option<(String, String)>>,
     }
