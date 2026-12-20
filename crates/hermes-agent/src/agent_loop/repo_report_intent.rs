@@ -101,10 +101,15 @@ fn location(word: &str) -> bool {
 
 /// A word between a repository and its report: "repo code quality report".
 fn modifier(word: &str) -> bool {
-    matches!(
+    // Report topics are open-ended. Stop at a new clause or a file path.
+    !matches!(
         word,
-        "health" | "status" | "quality" | "code" | "build" | "security"
-    )
+        "and" | "then" | "but" | "or" | "only" | "just" | "simply"
+    ) && !report(word)
+        && !location(word)
+        && word
+            .split('-')
+            .all(|part| !part.is_empty() && part.chars().all(char::is_alphabetic))
 }
 
 fn report(word: &str) -> bool {
