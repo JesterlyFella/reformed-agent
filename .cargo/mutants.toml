@@ -27,4 +27,8 @@ exclude_re = [
     "error_body_reset\\.rs:.*replace > with >= in positive_duration_until",
     "sse_buffer\\.rs:.*replace SseEvents::next -> .* with Some\\(Ok\\(",
     "sse_buffer\\.rs:.*replace \\+ with \\* in SseBuffer::push$",
+    # Recovery markers. O_NOFOLLOW and O_NONBLOCK share no bits, so `^` equals `|`.
+    # The reparse-point test is in a #[cfg(windows)] block the Linux run never compiles.
+    "attempts\\.rs:.*replace \\| with \\^ in open_regular_no_follow$",
+    "attempts\\.rs:.*replace (\\|\\| with &&|& with [|^]|!= with ==) in is_symlink_or_reparse$",
 ]

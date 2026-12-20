@@ -8,7 +8,7 @@ use jiff::Timestamp;
 
 use super::attempts::{
     abandon_if_needed, list_marker_names, read_marker, write_marker, MarkerStatus, PendingMarker,
-    MAX_MARKER_BYTES, MAX_RECOVERED_RECORDS_PER_NOTE, MAX_RECOVERY_ATTEMPTS,
+    MAX_LINEAGE_BYTES, MAX_MARKER_BYTES, MAX_RECOVERED_RECORDS_PER_NOTE, MAX_RECOVERY_ATTEMPTS,
 };
 use super::{
     mark_delivered, pending_dir, read_lineage, record_path, recover, render_candidates,
@@ -324,6 +324,25 @@ fn marker_validation_and_render_persist_failure_fail_closed() {
     assert!(render_candidates(home.path(), vec![candidate], 0).is_none());
 }
 
+#[test]
+fn byte_limits_are_64_kib_for_markers_and_16_mib_for_lineage() {
+    assert_eq!(MAX_MARKER_BYTES, 65_536);
+    assert_eq!(MAX_LINEAGE_BYTES, 16_777_216);
+}
+
+#[test]
+fn a_regular_file_in_place_of_the_pending_dir_is_refused() {
+    let home = tempfile::tempdir().expect("create tempdir");
+    let pending = pending_dir(home.path(), "s-file-dir");
+    let pending_root = pending.parent().expect("pending dir has a parent");
+    fs::create_dir_all(pending_root).expect("create pending root");
+    fs::write(&pending, b"file").expect("create blocking file");
+    let err = write_marker(&pending.join("m"), &PendingMarker::default()).expect_err("file dir");
+    // Creating the folder over the file would fail with AlreadyExists instead.
+    assert_eq!(err.kind(), ErrorKind::InvalidInput);
+    assert_eq!(fs::read(&pending).expect("file intact"), b"file");
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_symlinks_are_refused_and_markers_are_owner_only() {
@@ -373,6 +392,33 @@ fn unix_symlinks_are_refused_and_markers_are_owner_only() {
     let err = write_marker(&root_pending.join("x"), &PendingMarker::default()).expect_err("root");
     assert_eq!(err.kind(), ErrorKind::InvalidInput);
     assert_eq!(fs::read(&outside).expect("outside intact"), b"do-not-touch");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_marker_listing_refuses_a_linked_dir_or_parent_with_entries() {
+    use std::os::unix::fs::symlink;
+
+    let home = tempfile::tempdir().expect("create tempdir");
+    let outside = home.path().join("outside-dir");
+    fs::create_dir(&outside).expect("create outside dir");
+    fs::write(outside.join("leak"), b"x").expect("write outside entry");
+
+    let link_pending = pending_dir(home.path(), "s-link-full");
+    fs::create_dir_all(link_pending.parent().expect("pending root")).expect("create root");
+    symlink(&outside, &link_pending).expect("symlink pending dir");
+    assert!(list_marker_names(&link_pending).is_empty());
+
+    // The pending root is the link; the session dir under it is a real dir.
+    let alt = tempfile::tempdir().expect("create alt tempdir");
+    fs::create_dir_all(alt.path().join("subagents")).expect("create subagents dir");
+    symlink(&outside, alt.path().join("subagents").join("pending")).expect("symlink root");
+    let root_pending = pending_dir(alt.path(), "s-root-full");
+    let hash = root_pending.file_name().expect("session hash");
+    fs::create_dir(outside.join(hash)).expect("create session dir in target");
+    fs::write(outside.join(hash).join("leak"), b"x").expect("write session entry");
+    assert!(root_pending.is_dir());
+    assert!(list_marker_names(&root_pending).is_empty());
 }
 
 #[cfg(windows)]
