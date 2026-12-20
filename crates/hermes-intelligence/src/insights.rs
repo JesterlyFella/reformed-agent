@@ -129,6 +129,7 @@ impl Insights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::usage::UsageRecord;
 
     #[test]
     fn test_daily_summary() {
@@ -212,5 +213,49 @@ mod tests {
             insights.token_trend(u32::MAX).len(),
             MAX_TREND_DAYS as usize
         );
+    }
+
+    fn push_record(tracker: &mut UsageTracker, timestamp: Timestamp, prompt_tokens: u64) {
+        tracker.records.push(UsageRecord {
+            model: "m".into(),
+            prompt_tokens,
+            completion_tokens: 1,
+            timestamp,
+            estimated_cost: 0.0,
+        });
+    }
+
+    #[test]
+    fn daily_totals_sums_prompt_and_completion_tokens() {
+        let mut tracker = UsageTracker::new();
+        tracker.track("m", 1000, 500);
+        tracker.track("m", 2000, 1000);
+
+        let totals = daily_totals(&tracker, 1);
+        assert_eq!(totals.len(), 1);
+        // (1000 + 500) + (2000 + 1000)
+        assert_eq!(totals[0].2, 4500);
+    }
+
+    #[test]
+    fn daily_totals_skips_records_before_the_window() {
+        // A 2-day window starts yesterday. Adding this record's tokens
+        // (u64::MAX + 1) would overflow, so it must never be summed.
+        let mut tracker = UsageTracker::new();
+        push_record(&mut tracker, Timestamp::now() - 48.hours(), u64::MAX);
+
+        let totals = daily_totals(&tracker, 2);
+        assert_eq!(totals.len(), 2);
+        assert!(totals.iter().all(|&(_, _, tokens)| tokens == 0));
+    }
+
+    #[test]
+    fn daily_totals_skips_records_after_today() {
+        let mut tracker = UsageTracker::new();
+        push_record(&mut tracker, Timestamp::now() + 24.hours(), u64::MAX);
+
+        let totals = daily_totals(&tracker, 2);
+        assert_eq!(totals.len(), 2);
+        assert!(totals.iter().all(|&(_, _, tokens)| tokens == 0));
     }
 }
