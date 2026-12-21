@@ -34,7 +34,7 @@ impl App {
         merged
     }
 
-    fn prune_ui_after_current_messages(&mut self) {
+    pub(crate) fn prune_ui_after_current_messages(&mut self) {
         let cap = self.messages.len();
         self.ui_messages.retain(|m| m.insert_at <= cap);
     }
@@ -160,7 +160,7 @@ impl App {
         }
     }
 
-    fn enforce_session_snapshot_guardrails(
+    pub(crate) fn enforce_session_snapshot_guardrails(
         sessions_dir: &Path,
         preserve_path: &Path,
     ) -> Result<(), AgentError> {
@@ -268,6 +268,24 @@ impl App {
         self.save_session(None, compressed)
     }
 
+    /// The shared pruning lock allows concurrent saves. Serialise interactive
+    /// writers separately through SQLite commit and any snapshot rollback.
+    pub(crate) fn open_snapshot_writer_lock(&self) -> std::io::Result<std::fs::File> {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.state_root.join(".snapshot-writer.lock"))
+    }
+
+    /// Serialise the kept prefix without touching the active SQLite rows.
+    pub(crate) fn rewind_snapshot_json(&self, keep: usize) -> Result<String, AgentError> {
+        let mut info = self.session_info();
+        info.message_count = keep;
+        session_snapshot_json(&info, None, &self.messages[..keep])
+    }
+
     fn save_session(
         &self,
         name_override: Option<&str>,
@@ -282,6 +300,10 @@ impl App {
                 "Session names of the form '{ONESHOT_SESSION_ID_PREFIX}<uuid>' are reserved for one-shot runs."
             )));
         }
+        let store = SessionPersistence::new(&self.state_root);
+        let _saving = store.lock_for_snapshot_save()?;
+        let writer = self.open_snapshot_writer_lock()?;
+        writer.lock()?;
         let path = write_session_snapshot(
             &self.state_root,
             stem,
@@ -290,16 +312,14 @@ impl App {
             &self.messages,
         )?;
         if name_override.is_none() && !self.messages.is_empty() {
-            if let Err(err) = SessionPersistence::new(&self.state_root)
-                .persist_session_after_compression(
-                    &self.session_id,
-                    compressed,
-                    &self.messages,
-                    Some(&self.current_model),
-                    None,
-                    None,
-                )
-            {
+            if let Err(err) = store.persist_session_after_compression(
+                &self.session_id,
+                compressed,
+                &self.messages,
+                Some(&self.current_model),
+                None,
+                None,
+            ) {
                 tracing::warn!(
                     "session {} not written to sessions.db: {}",
                     self.session_id,
@@ -356,6 +376,23 @@ fn write_session_snapshot(
         ))
     })?;
     let path = sessions_dir.join(format!("{stem}.json"));
+    let json = session_snapshot_json(session_info, source, messages)?;
+    std::fs::write(&path, json).map_err(|e| {
+        AgentError::Io(format!(
+            "Failed to write session snapshot {}: {}",
+            path.display(),
+            e
+        ))
+    })?;
+    App::enforce_session_snapshot_guardrails(&sessions_dir, &path)?;
+    Ok(path)
+}
+
+fn session_snapshot_json(
+    session_info: &SessionInfo,
+    source: Option<&str>,
+    messages: &[hermes_core::Message],
+) -> Result<String, AgentError> {
     let mut payload = serde_json::json!({
         "session_info": session_info,
         "messages": messages.iter().map(|m| {
@@ -372,17 +409,8 @@ fn write_session_snapshot(
     if let Some(source) = source {
         payload["source"] = Value::from(source);
     }
-    let json = serde_json::to_string_pretty(&payload)
-        .map_err(|e| AgentError::Config(format!("Failed to serialize session snapshot: {e}")))?;
-    std::fs::write(&path, json).map_err(|e| {
-        AgentError::Io(format!(
-            "Failed to write session snapshot {}: {}",
-            path.display(),
-            e
-        ))
-    })?;
-    App::enforce_session_snapshot_guardrails(&sessions_dir, &path)?;
-    Ok(path)
+    serde_json::to_string_pretty(&payload)
+        .map_err(|e| AgentError::Config(format!("Failed to serialize session snapshot: {e}")))
 }
 
 /// Save a finished one-shot run as a session: a `sessions.db` row (platform
@@ -397,7 +425,9 @@ pub fn save_oneshot_session(
     compressed: &[Vec<hermes_core::Message>],
 ) -> Result<bool, AgentError> {
     let session_id = format!("{ONESHOT_SESSION_ID_PREFIX}{}", Uuid::new_v4());
-    SessionPersistence::new(state_root).persist_session_after_compression(
+    let store = SessionPersistence::new(state_root);
+    let _saving = store.lock_for_snapshot_save()?;
+    store.persist_session_after_compression(
         &session_id,
         compressed,
         messages,
