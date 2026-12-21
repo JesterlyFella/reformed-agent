@@ -27,10 +27,15 @@ use hermes_tools::{ToolRegistry, ToolsetManager};
 use crate::adapter::BasePlatformAdapter;
 
 mod peer_owner;
+mod run_persistence;
 
 use peer_owner::validate_bind_auth_token;
 #[cfg(test)]
 use peer_owner::{is_network_accessible, is_network_accessible_with_lookup};
+use run_persistence::{
+    default_run_store_path, handle_get_run_events, validate_or_bad_request,
+    DEFAULT_MAX_PERSISTED_RUNS,
+};
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -286,7 +291,7 @@ pub struct ChatChoice {
     pub finish_reason: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UsageInfo {
     pub prompt_tokens: u32,
     pub completion_tokens: u32,
@@ -364,7 +369,10 @@ impl ApiServerAdapter {
             mailbox: Arc::new(RwLock::new(ResponseMailbox::default())),
             response_store: Arc::new(RwLock::new(ResponseStore::default())),
             run_cancels: Arc::new(RwLock::new(RunCancelRegistry::default())),
-            run_store: Arc::new(RwLock::new(RunStore::default())),
+            run_store: Arc::new(RwLock::new(RunStore::load_from_path(
+                default_run_store_path(),
+                DEFAULT_MAX_PERSISTED_RUNS,
+            ))),
             cron_scheduler: Arc::new(hermes_cron::cron_scheduler_for_data_dir(
                 hermes_config::paths::cron_dir(),
             )),
@@ -660,21 +668,6 @@ fn run_response_body(record: &RunRecord) -> serde_json::Value {
         body["completed_at"] = serde_json::json!(completed_at);
     }
     body
-}
-
-fn run_events_sse_body(record: &RunRecord) -> String {
-    let mut out = String::new();
-    for event in &record.events {
-        let event_type = event["type"].as_str().unwrap_or("run.event");
-        out.push_str("event: ");
-        out.push_str(event_type);
-        out.push('\n');
-        out.push_str("data: ");
-        out.push_str(&event.to_string());
-        out.push_str("\n\n");
-    }
-    out.push_str("data: [DONE]\n\n");
-    out
 }
 
 async fn wait_for_run_event_snapshot(
@@ -1514,8 +1507,8 @@ mod cov_tests {
             body
         );
         let resp = roundtrip_http(rt.clone(), req.as_bytes()).await;
+        assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
         responder.await.unwrap();
-        assert!(resp.starts_with("HTTP/1.1 200 OK"));
 
         // wait_for_run_event_snapshot missing notifier + timeout
         let store = Arc::new(RwLock::new(RunStore::default()));
