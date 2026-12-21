@@ -21,7 +21,7 @@
       "message": "docs/parity/hermes-cli-test-coverage.json has rows whose upstream file changed after their Rust tests were cited, so they do not count as covered"
     },
     {
-      "count": 62,
+      "count": 64,
       "kind": "coverage_manifest_deferred",
       "message": "docs/parity/ui-tui-source-coverage.json has rows deferred without Rust test coverage"
     },
@@ -46,7 +46,7 @@
       "kind": "nonzero_tree_drift",
       "message": "max_files_only_upstream remains nonzero in parity matrix",
       "metric": "max_files_only_upstream",
-      "value": 27082.0
+      "value": 27047.0
     }
   ],
   "audit_gate": {
@@ -447,6 +447,7 @@
         "ui-tui/src/__tests__/messages.test.ts",
         "ui-tui/src/__tests__/osc52.test.ts",
         "ui-tui/src/__tests__/scroll.test.ts",
+        "ui-tui/src/__tests__/stateIsolation.test.ts",
         "ui-tui/src/__tests__/streamingMarkdown.test.ts",
         "ui-tui/src/__tests__/terminalParity.test.ts",
         "ui-tui/src/__tests__/textInputLineNav.test.ts",
@@ -483,6 +484,7 @@
         "ui-tui/src/lib/liveProgress.test.ts",
         "ui-tui/src/lib/liveProgress.ts",
         "ui-tui/src/lib/messages.ts",
+        "ui-tui/src/lib/perfPane.tsx",
         "ui-tui/src/lib/syntax.ts",
         "ui-tui/src/lib/terminalParity.ts",
         "ui-tui/src/lib/terminalSetup.ts",
@@ -490,7 +492,7 @@
         "ui-tui/src/lib/todo.ts",
         "ui-tui/src/lib/viewportStore.ts"
       ],
-      "entries": 181,
+      "entries": 183,
       "missing_rust_test_refs": [],
       "missing_rust_tests_entries": [],
       "not_rechecked_entries": [
@@ -595,7 +597,7 @@
       "referenced_rust_tests": 71,
       "status_counts": {
         "covered_by_rust_primary_tui_contracts": 23,
-        "deferred_not_covered": 62,
+        "deferred_not_covered": 64,
         "not_rechecked_since_upstream_changed": 96
       },
       "valid_entries_with_rust_tests": 23
@@ -707,8 +709,8 @@
     "upstream_missing_queue": "docs/parity/upstream-missing-queue.json"
   },
   "summary": {
-    "coverage_manifest_deferred_entries": 167,
-    "coverage_manifest_entries": 489,
+    "coverage_manifest_deferred_entries": 169,
+    "coverage_manifest_entries": 491,
     "coverage_manifest_entries_with_valid_rust_tests": 23,
     "coverage_manifest_not_rechecked_entries": 299,
     "covered_behavior_rows": 33,
@@ -721,7 +723,7 @@
     "test_intent_mapping_ratio": 1.0,
     "test_intents_mapped": 10,
     "test_intents_total": 10,
-    "tracked_behavior_coverage_ratio": 0.0661,
-    "tracked_behavior_rows": 499
+    "tracked_behavior_coverage_ratio": 0.0659,
+    "tracked_behavior_rows": 501
   }
 }
