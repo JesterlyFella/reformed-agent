@@ -2947,11 +2947,13 @@ dependencies = [
  "matrix-sdk-crypto",
  "md5",
  "nix 0.31.3",
+ "process-wrap",
  "rand 0.10.4",
  "regex",
  "reqwest",
  "ruma",
  "rusqlite",
+ "rustix 1.1.6",
  "rustls",
  "serde",
  "serde_json",
@@ -2964,6 +2966,7 @@ dependencies = [
  "url",
  "urlencoding",
  "uuid",
+ "windows",
  "wiremock",
  "yaml_serde",
 ]
@@ -5490,6 +5493,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "process-wrap"
+version = "10.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89291549ac1d51b93677833a3de18d4ad0bc97b25cbea8a7b3dc5377c3990dab"
+dependencies = [
+ "futures",
+ "indexmap",
+ "nix 0.31.3",
+ "tokio",
+ "windows",
 ]
 
 [[package]]
