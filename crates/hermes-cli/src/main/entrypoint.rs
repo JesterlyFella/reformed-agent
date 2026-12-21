@@ -21,6 +21,10 @@ fn main() -> ExitCode {
         print!("{version}");
         return ExitCode::SUCCESS;
     }
+    if let Some(help) = fast_help::output(&raw_args) {
+        let _ = std::io::stdout().write_all(help.as_bytes());
+        return ExitCode::SUCCESS;
+    }
     // Capture the launcher's token before any command can load a profile.
     std::sync::LazyLock::force(&SUPERVISOR_LAUNCH_TOKEN);
     let runtime_thread = std::thread::Builder::new()
