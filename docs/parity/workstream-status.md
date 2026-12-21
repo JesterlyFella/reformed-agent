@@ -1,6 +1,6 @@
 # Workstream Status
 
-- Local HEAD: `6308a77b0a25b66bbc9a7bc09708a339d3dc190c`
+- Local HEAD: `d2953511670d4ffd06fbb3bfa1d193571d4cef53`
 - Upstream: `upstream/parity-reference` (`a6d60eda2aa6d0bf59189a79647ca8e35600a141`)
 
 | Workstream | Title | State |
@@ -42,14 +42,14 @@
 - Rust CLI/TUI runtime validated through e2e_cli and gateway e2e smoke tests.
 - Web/UI upstream trees classified as intentional divergence in Rust-first mode.
 - 158 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests).
-- Metrics: `{"divergence_documented": true, "e2e_cli_tests": 23, "rows_not_shown_matching": 158}`
+- Metrics: `{"divergence_documented": true, "e2e_cli_tests": 24, "rows_not_shown_matching": 158}`
 
 ## WS6 — Tests and CI parity
 
 - State: **in_progress**
-- CI workflow enforces format, clippy gate, placeholder gate, workspace tests, parity fixture tests.
-- 275 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests).
-- Metrics: `{"ci_jobs": 0, "parity_gate_present": true, "rows_not_shown_matching": 275}`
+- No separate parity fixture command was detected. Workspace tests can include the fixtures.
+- 308 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests).
+- Metrics: `{"ci_jobs": 3, "parity_gate_present": false, "rows_not_shown_matching": 308}`
 
 ## WS7 — Security/secrets/store/webhook parity
 

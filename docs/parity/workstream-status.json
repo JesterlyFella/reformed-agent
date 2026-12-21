@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-07T07:48:22+11:00",
-  "head_sha": "6308a77b0a25b66bbc9a7bc09708a339d3dc190c",
+  "generated_at_utc": "2026-12-21T11:19:58+11:00",
+  "head_sha": "d2953511670d4ffd06fbb3bfa1d193571d4cef53",
   "states": {
     "complete": 2,
     "in_progress": 5
@@ -57,7 +57,7 @@
       ],
       "metrics": {
         "divergence_documented": true,
-        "e2e_cli_tests": 23,
+        "e2e_cli_tests": 24,
         "rows_not_shown_matching": 158
       },
       "state": "in_progress",
@@ -66,13 +66,13 @@
     },
     {
       "evidence": [
-        "CI workflow enforces format, clippy gate, placeholder gate, workspace tests, parity fixture tests.",
-        "275 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests)."
+        "No separate parity fixture command was detected. Workspace tests can include the fixtures.",
+        "308 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests)."
       ],
       "metrics": {
-        "ci_jobs": 0,
-        "parity_gate_present": true,
-        "rows_not_shown_matching": 275
+        "ci_jobs": 3,
+        "parity_gate_present": false,
+        "rows_not_shown_matching": 308
       },
       "state": "in_progress",
       "title": "Tests and CI parity",
