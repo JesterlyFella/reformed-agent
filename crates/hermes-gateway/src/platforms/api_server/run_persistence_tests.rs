@@ -434,3 +434,75 @@ fn persist_with_cap_evicts_to_stay_reloadable_and_survives_single_oversized_reco
         exact_one
     );
 }
+
+async fn fetch_loopback_http(port: u16, req: &[u8]) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut s = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::TcpStream::connect(("127.0.0.1", port)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    s.write_all(req).await.unwrap();
+    s.shutdown().await.unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).await.unwrap();
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+async fn assert_conflict_keeps_store(cfg: ApiServerConfig, path: &Path, before: &[u8]) {
+    let conflict = ApiServerAdapter::with_run_store_path(cfg, path.to_path_buf());
+    assert!(conflict.run_store.read().await.get("run_boot").is_none());
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    conflict.start().await.unwrap();
+    let mut g = conflict.shutdown_tx.write().await;
+    tokio::time::timeout(Duration::from_secs(2), g.as_mut().unwrap().closed())
+        .await
+        .unwrap();
+    drop(g);
+    conflict.stop().await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[tokio::test]
+async fn adapter_new_defers_run_store_recovery_until_start_binds() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join(RUN_STORE_FILENAME);
+    RunStore::with_limits(8, Some(path.clone())).insert(make_record("run_boot", "running"));
+    let before = std::fs::read(&path).unwrap();
+
+    let blocker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = blocker.local_addr().unwrap().port();
+    let cfg = ApiServerConfig {
+        host: "127.0.0.1".into(),
+        port,
+        auth_token: None,
+    };
+    assert_conflict_keeps_store(cfg.clone(), &path, &before).await;
+    drop(blocker);
+
+    let adapter = ApiServerAdapter::with_run_store_path(cfg, path);
+    adapter.start().await.unwrap();
+    assert!(adapter.is_running());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while adapter.run_store.read().await.get("run_boot").is_none() {
+        let alive = adapter
+            .shutdown_tx
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|tx| !tx.is_closed());
+        assert!(alive && tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let req = b"GET /v1/runs/run_boot HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    let resp = fetch_loopback_http(port, req).await;
+    assert!(resp.starts_with("HTTP/1.1 200 OK") && resp.contains("\"status\":\"failed\""));
+    adapter.stop().await.unwrap();
+    let stop_at = tokio::time::Instant::now() + Duration::from_secs(2);
+    while Arc::strong_count(&adapter.run_store) > 1 {
+        assert!(tokio::time::Instant::now() < stop_at);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
