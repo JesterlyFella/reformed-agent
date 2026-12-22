@@ -538,7 +538,7 @@ fn assert_deferred_row_is_explained(source: &str, row: &Value) {
 const DEFERRED_SHARED_DIFF: u64 = 1;
 const DEFERRED_MANIFEST_ROWS: [(&str, u64); 3] = [
     ("python-test-suite-coverage.json", 72),
-    ("hermes-cli-test-coverage.json", 117),
+    ("hermes-cli-test-coverage.json", 136),
     ("ui-tui-source-coverage.json", 162),
 ];
 
