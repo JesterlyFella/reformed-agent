@@ -961,11 +961,12 @@ jobs:
           cargo test --locked --no-fail-fast --lib -p hermes-tools -p hermes-cli -p hermes-config \
             -p hermes-http -p hermes-eval --test linked_home \
             --config "target.$host.runner=['bash','$runner']"
-      - name: Reply recovery tests with line coverage
+      - name: Reply recovery and media cache tests with line coverage
         if: ${{ !cancelled() }}
         run: >-
           cargo llvm-cov --locked --remap-path-prefix --lcov --output-path coverage-rust-macos-reply.lcov
           -p hermes-gateway --lib -- reply_recovery a_separate_tool_group_ends_on_
+          media::tests::cache_expired_ttl_falls_through_and_cleanup_skips_dangling_symlink
       - name: Native tests with line coverage
         id: macos_coverage
         if: ${{ !cancelled() }}
