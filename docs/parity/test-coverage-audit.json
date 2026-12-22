@@ -11,7 +11,7 @@
       "message": "docs/parity/python-test-suite-coverage.json has rows whose upstream file changed after their Rust tests were cited, so they do not count as covered"
     },
     {
-      "count": 136,
+      "count": 139,
       "kind": "coverage_manifest_deferred",
       "message": "docs/parity/hermes-cli-test-coverage.json has rows deferred without Rust test coverage"
     },
@@ -261,8 +261,10 @@
         "tests/hermes_cli/test_anthropic_model_flow_stale_oauth.py",
         "tests/hermes_cli/test_anthropic_oauth_flow.py",
         "tests/hermes_cli/test_anthropic_provider_persistence.py",
+        "tests/hermes_cli/test_apply_model_switch_result_context.py",
         "tests/hermes_cli/test_apply_profile_override.py",
         "tests/hermes_cli/test_argparse_flag_propagation.py",
+        "tests/hermes_cli/test_at_context_completion_filter.py",
         "tests/hermes_cli/test_auth_codex_provider.py",
         "tests/hermes_cli/test_auth_commands.py",
         "tests/hermes_cli/test_auth_nous_provider.py",
@@ -320,6 +322,7 @@
         "tests/hermes_cli/test_kanban_db.py",
         "tests/hermes_cli/test_kanban_diagnostics.py",
         "tests/hermes_cli/test_kanban_notify.py",
+        "tests/hermes_cli/test_kanban_specify.py",
         "tests/hermes_cli/test_kanban_specify_db.py",
         "tests/hermes_cli/test_list_picker_providers.py",
         "tests/hermes_cli/test_logs.py",
@@ -399,12 +402,12 @@
       "missing_rust_tests_entries": [],
       "not_rechecked_entries": [],
       "path": "docs/parity/hermes-cli-test-coverage.json",
-      "referenced_rust_tests": 21,
+      "referenced_rust_tests": 11,
       "status_counts": {
-        "covered_by_rust_contracts": 8,
-        "deferred_not_covered": 136
+        "covered_by_rust_contracts": 5,
+        "deferred_not_covered": 139
       },
-      "valid_entries_with_rust_tests": 8
+      "valid_entries_with_rust_tests": 5
     },
     {
       "deferred_entries": [
@@ -690,11 +693,11 @@
     "upstream_missing_queue": "docs/parity/upstream-missing-queue.json"
   },
   "summary": {
-    "coverage_manifest_deferred_entries": 370,
+    "coverage_manifest_deferred_entries": 373,
     "coverage_manifest_entries": 491,
-    "coverage_manifest_entries_with_valid_rust_tests": 29,
+    "coverage_manifest_entries_with_valid_rust_tests": 26,
     "coverage_manifest_not_rechecked_entries": 92,
-    "covered_behavior_rows": 39,
+    "covered_behavior_rows": 36,
     "divergence_errors": 0,
     "divergence_review_overdue": 0,
     "divergence_unowned": 0,
@@ -704,7 +707,7 @@
     "test_intent_mapping_ratio": 1.0,
     "test_intents_mapped": 10,
     "test_intents_total": 10,
-    "tracked_behavior_coverage_ratio": 0.0778,
+    "tracked_behavior_coverage_ratio": 0.0719,
     "tracked_behavior_rows": 501
   }
 }

@@ -86,32 +86,17 @@
     {
       "path": "tests/hermes_cli/test_apply_model_switch_result_context.py",
       "classification_path": "tests/hermes_cli",
-      "status": "covered_by_rust_contracts",
-      "coverage_kind": "rust_contract_or_documented_divergence",
+      "status": "deferred_not_covered",
+      "coverage_kind": "none",
       "coverage_tags": [
         "test_apply_model_switch_result_context",
         "repin_v0_23_2"
       ],
-      "rationale": "All 3 upstream cases are covered in Rust: `resolve_display_context_window` enforces the 272K `OPENAI_CODEX_OAUTH_CONTEXT_WINDOW` cap on Codex OAuth and falls back from models.dev to `get_model_context_length` (`model_capabilities.rs:108-127`), and global model selection removes `context_length` from the `model` block on route/model switches (`loader/config_update/model.rs:102,141,153`).",
-      "rust_tests": [
-        {
-          "file": "crates/hermes-cli/src/commands/tests/skill_model_policy.rs",
-          "name": "resolve_model_capabilities_uses_codex_oauth_display_context_cap"
-        },
-        {
-          "file": "crates/hermes-cli/src/commands/command_dispatch_model/model_capabilities_coverage_gen.rs",
-          "name": "resolve_display_context_window_uses_models_dev_then_fallback"
-        },
-        {
-          "file": "crates/hermes-config/src/loader/config_update/tests.rs",
-          "name": "switch_does_not_transfer_endpoint_configuration_or_touch_future_settings"
-        },
-        {
-          "file": "crates/hermes-config/src/loader/config_update/tests.rs",
-          "name": "reselect_keeps_comments_and_same_route_model_change_only_drops_context"
-        }
-      ],
-      "cited_upstream_blob": "592c4c5b07c126ad2098d80ccc854feb72748fb7"
+      "rationale": "The resolver and persistence tests check context limits and saved settings. No test verifies which context window the model picker displays after a switch.",
+      "rust_tests": [],
+      "ticket": 924,
+      "ledger": "docs/upstream-sync.md#subsystem-refresh-for-v0236",
+      "review_date": "2027-03-22"
     },
     {
       "coverage_kind": "none",
@@ -142,20 +127,17 @@
     {
       "path": "tests/hermes_cli/test_at_context_completion_filter.py",
       "classification_path": "tests/hermes_cli",
-      "status": "covered_by_rust_contracts",
-      "coverage_kind": "rust_contract_or_documented_divergence",
+      "status": "deferred_not_covered",
+      "coverage_kind": "none",
       "coverage_tags": [
         "test_at_context_completion_filter",
         "repin_v0_23_2"
       ],
-      "rationale": "Rust `complete.rs` (`split_tag` + `include_entry`) filters `@folder:` / `@folder` to directories only and `@file:` / `@file` to non-directory entries only, and `context_words_tag_files_and_folders_and_a_bare_at_gives_the_hints` asserts `@file` yields only `@file:dev.md` and `@folder` / `@folder:` yield only `@folder:docs/`.",
-      "rust_tests": [
-        {
-          "file": "crates/hermes-desktop-gateway/src/chat/host/unix/tests/mod.rs",
-          "name": "context_words_tag_files_and_folders_and_a_bare_at_gives_the_hints"
-        }
-      ],
-      "cited_upstream_blob": "1ba0bfee1eb551cf5431102cf6f563ac1e3795c8"
+      "rationale": "The desktop completion service filters files and folders. The tests do not cover the equivalent command-line completion paths.",
+      "rust_tests": [],
+      "ticket": 924,
+      "ledger": "docs/upstream-sync.md#subsystem-refresh-for-v0236",
+      "review_date": "2027-03-22"
     },
     {
       "coverage_kind": "none",
@@ -952,40 +934,17 @@
       "review_date": "2027-03-22"
     },
     {
-      "coverage_kind": "rust_contract_or_documented_divergence",
+      "coverage_kind": "none",
       "coverage_tags": [
         "kanban"
       ],
       "path": "tests/hermes_cli/test_kanban_specify.py",
-      "rationale": "Rust ports `kanban specify` in crates/hermes-cli/src/kanban/specify.rs (using boards.json and KanbanLane::Todo rather than SQLite kanban.db and ready). Verified tests in specify/tests.rs and specify_coverage_gen.rs cover the happy path promoting a matching triage task with refined title/body, --all --tenant filtering leaving unrelated tasks in triage, rejecting invalid/oversized replies without modifying tasks, preserving concurrent edits and other boards, and CLI argument parsing.",
-      "rust_tests": [
-        {
-          "file": "crates/hermes-cli/src/kanban/specify/tests.rs",
-          "name": "kanban_specify_tenant_sweep_only_promotes_valid_replies"
-        },
-        {
-          "file": "crates/hermes-cli/src/kanban/specify/tests.rs",
-          "name": "kanban_specify_validates_output_without_clearing_unspecified_fields"
-        },
-        {
-          "file": "crates/hermes-cli/src/kanban/specify/tests.rs",
-          "name": "kanban_specify_preserves_concurrent_edits_and_other_boards"
-        },
-        {
-          "file": "crates/hermes-cli/src/kanban/specify/tests.rs",
-          "name": "kanban_specify_does_not_send_a_later_task_removed_during_the_sweep"
-        },
-        {
-          "file": "crates/hermes-cli/src/kanban/specify_coverage_gen.rs",
-          "name": "selection_parse_handles_all_and_task_ids"
-        },
-        {
-          "file": "crates/hermes-cli/src/kanban/specify_coverage_gen.rs",
-          "name": "specify_kanban_and_promote_cover_remaining_branches"
-        }
-      ],
-      "status": "covered_by_rust_contracts",
-      "cited_upstream_blob": "55f1d33d522d139893d937c45dfbd23819b331f7"
+      "rationale": "The Rust command moves refined tasks to the todo lane. The upstream happy path expects ready. The tenant filter tests do not establish the full command result.",
+      "rust_tests": [],
+      "status": "deferred_not_covered",
+      "ticket": 924,
+      "ledger": "docs/upstream-sync.md#subsystem-refresh-for-v0236",
+      "review_date": "2027-03-22"
     },
     {
       "path": "tests/hermes_cli/test_kanban_specify_db.py",
@@ -1576,7 +1535,7 @@
         "setup/install/reconfigure"
       ],
       "path": "tests/hermes_cli/test_setup.py",
-      "rationale": "Whilst Rust has setup tests in crates/hermes-cli/tests/cli_setup.rs, the specific upstream behaviours in test_setup.py — Modal direct billing mode, Vercel sandbox access-token auth and .vercel/project.json prefill, disappearing custom-provider warning mid-selection, Python pm.sync_venv declared extras with restart notice, and unsupported TTS selection retention — are not implemented in Rust.",
+      "rationale": "The setup tests do not cover direct billing for Modal, Vercel sandbox authentication and project defaults, disappearing custom providers, environment synchronisation with a restart notice or retention of unsupported speech settings.",
       "rust_tests": [],
       "status": "deferred_not_covered",
       "ticket": 924,
@@ -2045,11 +2004,11 @@
   "schema_version": 1,
   "source_backlog": "docs/parity/shared-diff-backlog.json",
   "summary": {
-    "covered_paths": 8,
+    "covered_paths": 5,
     "guard_test": "crates/hermes-source-parity-tests/tests/hermes_cli_test_coverage_contract.rs",
     "provider_api_mode_bridge_added": true,
     "required_backlog_classification_path": "tests/hermes_cli",
-    "deferred_paths": 136,
+    "deferred_paths": 139,
     "not_rechecked_paths": 0
   }
 }
