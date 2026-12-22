@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-22T16:28:48+11:00",
-  "head_sha": "930cdcc3fb023a85e946e60dcc56f1d71f52063b",
+  "generated_at_utc": "2026-12-22T16:41:17+11:00",
+  "head_sha": "2276e816c96a1cf716c62815bc383cb0814215d9",
   "states": {
     "complete": 2,
     "in_progress": 5
@@ -97,7 +97,7 @@
         "Intentional divergences are codified in docs/parity/intentional-divergence.json."
       ],
       "metrics": {
-        "divergence_items": 27,
+        "divergence_items": 29,
         "policy_exists": true
       },
       "state": "complete",
