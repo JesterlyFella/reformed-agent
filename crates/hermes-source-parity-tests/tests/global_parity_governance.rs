@@ -539,7 +539,7 @@ const DEFERRED_SHARED_DIFF: u64 = 1;
 const DEFERRED_MANIFEST_ROWS: [(&str, u64); 3] = [
     ("python-test-suite-coverage.json", 72),
     ("hermes-cli-test-coverage.json", 33),
-    ("ui-tui-source-coverage.json", 84),
+    ("ui-tui-source-coverage.json", 162),
 ];
 
 #[test]
@@ -598,7 +598,7 @@ fn test_deferred_rows_are_explained_and_match_the_ratchet() {
 const NOT_RECHECKED_MANIFEST_ROWS: [(&str, u64); 3] = [
     ("python-test-suite-coverage.json", 92),
     ("hermes-cli-test-coverage.json", 111),
-    ("ui-tui-source-coverage.json", 96),
+    ("ui-tui-source-coverage.json", 0),
 ];
 
 #[test]

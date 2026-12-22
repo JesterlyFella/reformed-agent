@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-22T12:13:02+11:00",
-  "head_sha": "7d6fd74b0afeb4d2c18a2545a3a062109e3c6c30",
+  "generated_at_utc": "2026-12-22T12:40:59+11:00",
+  "head_sha": "ebec6d90f36d1cd37df4a257b47c97afc0aed612",
   "states": {
     "complete": 2,
     "in_progress": 5
@@ -53,12 +53,12 @@
       "evidence": [
         "Rust CLI/TUI runtime validated through e2e_cli and gateway e2e smoke tests.",
         "Web/UI upstream trees classified as intentional divergence in Rust-first mode.",
-        "180 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests)."
+        "162 rows are deferred or not rechecked, so not yet shown to match in Rust (docs/parity/shared-diff-backlog.md and the coverage manifests)."
       ],
       "metrics": {
         "divergence_documented": true,
         "e2e_cli_tests": 24,
-        "rows_not_shown_matching": 180
+        "rows_not_shown_matching": 162
       },
       "state": "in_progress",
       "title": "UX parity",
