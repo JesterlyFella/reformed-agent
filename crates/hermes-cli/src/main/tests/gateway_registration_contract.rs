@@ -70,6 +70,7 @@ async fn gateway_registration_skips_incomplete_configs_and_keeps_configured_adap
             "homeassistant",
             "line",
             "ntfy",
+            "google_chat",
             "webhook",
         ]
         .into_iter()
@@ -245,6 +246,15 @@ async fn gateway_registration_skips_incomplete_configs_and_keeps_configured_adap
             serde_json::json!({
                 "token": value,
                 "extra": {"server": loopback, "topic": "fixture-topic"},
+            }),
+        ),
+        (
+            "google_chat",
+            "google_chat",
+            cfg!(feature = "gateway-google-chat"),
+            serde_json::json!({
+                "token": value,
+                "extra": {"api_base_url": loopback},
             }),
         ),
         (
