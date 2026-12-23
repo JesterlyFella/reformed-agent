@@ -55,6 +55,7 @@ async fn gateway_registration_skips_incomplete_configs_and_keeps_configured_adap
             "discord",
             "slack",
             "matrix",
+            "irc",
             "mattermost",
             "signal",
             "whatsapp",
@@ -145,6 +146,20 @@ async fn gateway_registration_skips_incomplete_configs_and_keeps_configured_adap
                 "extra": {
                     "homeserver_url": loopback,
                     "user_id": "@fixture:localhost",
+                },
+            }),
+        ),
+        (
+            "irc",
+            "irc",
+            cfg!(feature = "gateway-irc"),
+            serde_json::json!({
+                "extra": {
+                    "server": "127.0.0.1",
+                    "port": 6667,
+                    "nickname": "hermes-fixture",
+                    "channel": "#fixture",
+                    "use_tls": false,
                 },
             }),
         ),
@@ -400,6 +415,7 @@ async fn gateway_registration_skips_incomplete_configs_and_keeps_configured_adap
             + usize::from(cfg!(feature = "gateway-api-server"))
             + usize::from(cfg!(feature = "gateway-dingtalk"))
             + usize::from(cfg!(feature = "gateway-homeassistant"))
+            + usize::from(cfg!(feature = "gateway-irc"))
             + usize::from(cfg!(feature = "gateway-ntfy"))
             + usize::from(cfg!(feature = "gateway-telegram"))
             + usize::from(cfg!(feature = "gateway-weixin"))
