@@ -229,11 +229,22 @@ impl AgentLoop {
         Ok(usd)
     }
 
+    /// A request the server refused costs nothing. A lost connection or an unreadable reply
+    /// stays pending, since the provider may have charged for it.
     fn settle_rejected_budget(&self, err: &AgentError) -> Result<(), AgentError> {
-        if matches!(
-            err,
-            AgentError::AuthFailed(_) | AgentError::RateLimited { .. } | AgentError::ContextTooLong
-        ) {
+        let refused = match err {
+            AgentError::AuthFailed(_)
+            | AgentError::RateLimited { .. }
+            | AgentError::ContextTooLong => true,
+            // How the providers word a reply with an HTTP error status.
+            AgentError::LlmApi(message) => {
+                ["API error ", "Bedrock API error ", "Bedrock model overloaded: "]
+                    .iter()
+                    .any(|refusal| message.starts_with(refusal))
+            }
+            _ => false,
+        };
+        if refused {
             self.charge_session_budget(0.0)?;
         }
         Ok(())

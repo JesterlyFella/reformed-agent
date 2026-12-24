@@ -222,6 +222,120 @@ async fn a_rejected_attempt_preserves_confirmed_spend_and_unblocks_the_next_requ
     assert!((store.session_spend_usd("fixture").unwrap() - 0.012).abs() < 1e-9);
 }
 
+/// An agent with a spend cap whose provider answers the first request with `first` and the rest
+/// with a $0.006 reply.
+async fn capped_agent_on_a_server(
+    first: &'static str,
+) -> (AgentLoop, crate::SessionPersistence, [tempfile::TempDir; 2]) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut first = Some(first.to_string());
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 65536];
+            let _ = socket.read(&mut request).await;
+            let reply = first.take().unwrap_or_else(|| {
+                let body = json!({
+                    "model": "claude-haiku-5-5",
+                    "choices": [{
+                        "message": {"role": "assistant", "content": "done"},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {
+                        "prompt_tokens": 60_000,
+                        "completion_tokens": 0,
+                        "total_tokens": 60_000
+                    }
+                })
+                .to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            });
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
+        }
+    });
+    let mut config = AgentConfig {
+        model: "anthropic:claude-haiku-5-5".into(),
+        session_id: Some("fixture".into()),
+        skip_memory: true,
+        skip_context_files: true,
+        max_cost_usd: Some(0.03),
+        ..AgentConfig::default()
+    };
+    config.retry.base_delay_ms = 1;
+    let home = isolate_route_learning_home(&mut config);
+    let root = tempfile::tempdir().unwrap();
+    let provider = crate::provider::GenericProvider::new(url, "fixture-key", "claude-haiku-5-5");
+    let agent = AgentLoop::new(config, Arc::new(ToolRegistry::new()), Arc::new(provider))
+        .with_session_budget_root(root.path().into());
+    let store = crate::SessionPersistence::new(root.path());
+    (agent, store, [home, root])
+}
+
+#[tokio::test]
+async fn a_request_the_server_refused_does_not_block_a_capped_session() {
+    for status in ["429 Too Many Requests", "503 Service Unavailable"] {
+        let reply = format!("HTTP/1.1 {status}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+        let (agent, store, _dirs) = capped_agent_on_a_server(reply.leak()).await;
+        let result = agent.run(vec![Message::user("one")], None).await;
+        let result = result.unwrap_or_else(|e| panic!("{status}: {e}"));
+        assert!(result.finished_naturally, "{status}");
+        let spent = store.session_spend_usd("fixture").unwrap();
+        assert!((spent - 0.006).abs() < 1e-9, "{status}: {spent}");
+    }
+
+    // A refusal that ends the turn leaves the session open for the next prompt.
+    let refused = "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n";
+    let (agent, store, _dirs) = capped_agent_on_a_server(refused).await;
+    let error = agent
+        .run_stream(vec![Message::user("one")], None, Some(Box::new(|_| {})))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("400 Bad Request"), "{error}");
+    agent.run(vec![Message::user("two")], None).await.unwrap();
+    assert!((store.session_spend_usd("fixture").unwrap() - 0.006).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn a_reply_that_may_have_been_charged_keeps_a_capped_session_pending() {
+    for reply in [
+        // Cut off in the body, not JSON, and an error inside a 200 reply.
+        "HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{\"model\":\"",
+        "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json",
+        "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 30\r\n\r\n{\"error\":\"API error 503 busy\"}",
+    ] {
+        let (agent, store, _dirs) = capped_agent_on_a_server(reply).await;
+        assert!(agent.run(vec![Message::user("one")], None).await.is_err(), "{reply}");
+        let next = store.begin_budget_request("fixture").unwrap_err();
+        assert!(next.to_string().contains("unconfirmed spend"), "{reply}: {next}");
+    }
+}
+
+#[tokio::test]
+async fn a_bedrock_refusal_settles_and_another_failure_stays_pending() {
+    for (message, settles) in [
+        ("Bedrock API error 500: busy", true),
+        ("Bedrock model overloaded: busy", true),
+        ("Bedrock Converse request failed: connection reset", false),
+        ("Bedrock response read failed: API error 500", false),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (mut agent, _, _config_home) = capped_haiku_agent(0.03);
+        agent.config.session_id = Some("fixture".into());
+        let agent = agent.with_session_budget_root(home.path().into());
+        let store = crate::SessionPersistence::new(home.path());
+        assert_eq!(store.session_spend_usd("fixture").unwrap(), 0.0);
+        let failed = async { Err(AgentError::LlmApi(message.into())) };
+        assert!(agent.metered_completion("fixture-model", failed).await.is_err());
+        assert_eq!(store.begin_budget_request("fixture").is_ok(), settles, "{message}");
+    }
+}
+
 #[tokio::test]
 async fn a_failed_charge_blocks_another_request_until_explicit_reset() {
     use std::sync::atomic::Ordering;
