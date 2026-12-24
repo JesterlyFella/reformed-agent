@@ -709,6 +709,7 @@ impl AnthropicProvider {
             .map(|s| match s {
                 "end_turn" => "stop".to_string(),
                 "tool_use" => "tool_calls".to_string(),
+                "max_tokens" => "length".to_string(),
                 other => other.to_string(),
             });
 
@@ -1036,6 +1037,7 @@ impl LlmProvider for AnthropicProvider {
                             .map(|s| match s {
                                 "end_turn" => "stop".to_string(),
                                 "tool_use" => "tool_calls".to_string(),
+                                "max_tokens" => "length".to_string(),
                                 other => other.to_string(),
                             });
                         let usage = json
