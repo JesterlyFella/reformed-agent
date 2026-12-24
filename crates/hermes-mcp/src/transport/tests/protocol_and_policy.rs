@@ -307,15 +307,19 @@ fn balanced_profile_blocks_windows_and_posix_shells_by_any_spelling() {
 }
 
 #[test]
-fn test_sanitize_child_env_balanced_removes_secrets() {
-    let mut env = HashMap::new();
-    env.insert("PATH".to_string(), "/usr/bin".to_string());
-    env.insert("OPENAI_API_KEY".to_string(), "secret".to_string());
-    env.insert("CUSTOM_FLAG".to_string(), "1".to_string());
-    let sanitized = sanitize_child_env(&env, McpSandboxProfile::Balanced);
-    assert!(sanitized.contains_key("PATH"));
-    assert!(sanitized.contains_key("CUSTOM_FLAG"));
-    assert!(!sanitized.contains_key("OPENAI_API_KEY"));
+fn balanced_child_env_keeps_the_secrets_configured_for_the_server() {
+    let configured = HashMap::from([
+        ("GITHUB_PERSONAL_ACCESS_TOKEN".to_string(), "pat".to_string()),
+        ("CUSTOM_FLAG".to_string(), "1".to_string()),
+    ]);
+    let transport = StdioTransport::new("echo", &[], &configured, false);
+    let env = transport.effective_child_env(McpSandboxProfile::Balanced);
+    for (key, value) in &configured {
+        assert_eq!(env.get(key), Some(value), "{key}");
+    }
+
+    let strict = transport.effective_child_env(McpSandboxProfile::Strict);
+    assert!(configured.keys().all(|key| !strict.contains_key(key)));
 }
 
 #[test]
@@ -325,10 +329,12 @@ fn test_sanitize_child_env_strict_allows_whitelist_only() {
     env.insert("HOME".to_string(), "/tmp".to_string());
     env.insert("CUSTOM_FLAG".to_string(), "1".to_string());
     env.insert("MCP_ENDPOINT".to_string(), "x".to_string());
+    env.insert("MCP_API_KEY".to_string(), "secret".to_string());
     let sanitized = sanitize_child_env(&env, McpSandboxProfile::Strict);
     assert!(sanitized.contains_key("PATH"));
     assert!(sanitized.contains_key("HOME"));
     assert!(sanitized.contains_key("MCP_ENDPOINT"));
+    assert!(!sanitized.contains_key("MCP_API_KEY"));
     assert!(!sanitized.contains_key("CUSTOM_FLAG"));
 }
 
