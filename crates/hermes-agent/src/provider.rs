@@ -24,7 +24,9 @@ use hermes_intelligence::anthropic_adapter::{
 };
 use hermes_intelligence::supports_vision;
 
-use crate::sse_buffer::{read_bounded_error_body, SseEvents, MAX_ERROR_BODY_BYTES};
+use crate::sse_buffer::{
+    read_bounded_error_body, read_json_reply, SseEvents, MAX_ERROR_BODY_BYTES,
+};
 
 use hermes_core::{
     AgentError, FunctionCall, FunctionCallDelta, LlmProvider, LlmResponse, Message, MessageRole,
@@ -40,7 +42,9 @@ use crate::tool_call_args::arguments_value_to_string;
 mod redirect_guard;
 mod strict_tool_call;
 mod think_scrubber;
-pub(crate) use redirect_guard::{format_reqwest_error, CROSS_ORIGIN_REDIRECT_ERR_LOWER};
+pub(crate) use redirect_guard::{
+    format_reqwest_error, CROSS_ORIGIN_REDIRECT_ERR_LOWER, NO_REPLY_IN_TIME,
+};
 
 struct ChatRequestParams<'a> {
     messages: &'a [Message],

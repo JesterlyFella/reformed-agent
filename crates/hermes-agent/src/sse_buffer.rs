@@ -75,6 +75,22 @@ pub(crate) async fn read_bounded_error_body(
         .await
 }
 
+/// Reads a whole JSON reply. Only a reply cut off on its way reads as a lost connection, which is
+/// worth another try: one that arrived whole and is not JSON would be the same again.
+pub(crate) async fn read_json_reply(
+    response: reqwest::Response,
+) -> Result<serde_json::Value, AgentError> {
+    let body = response.bytes().await.map_err(|err| {
+        let err = crate::provider::format_reqwest_error(&err);
+        AgentError::LlmApi(format!("Failed to read response: {err}"))
+    })?;
+    serde_json::from_slice(&body).map_err(|err| {
+        // Its line and column could be taken for an HTTP status.
+        tracing::debug!(%err, "provider reply is not JSON");
+        AgentError::LlmApi("Failed to parse response: the body is not JSON".into())
+    })
+}
+
 /// The event blocks of a streaming response, read chunk by chunk.
 pub(crate) struct SseEvents {
     response: reqwest::Response,

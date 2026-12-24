@@ -851,10 +851,7 @@ impl LlmProvider for AnthropicProvider {
             )));
         }
 
-        let resp_json: Value = resp
-            .json()
-            .await
-            .map_err(|e| AgentError::LlmApi(format!("Failed to parse response: {e}")))?;
+        let resp_json = read_json_reply(resp).await?;
 
         Self::parse_response(&resp_json)
     }

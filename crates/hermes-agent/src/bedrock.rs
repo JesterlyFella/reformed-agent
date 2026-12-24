@@ -246,10 +246,10 @@ impl LlmProvider for BedrockProvider {
                 body.to_string().into_bytes(),
             )
             .await?;
-        let payload = response
-            .text()
-            .await
-            .map_err(|err| AgentError::LlmApi(format!("Bedrock response read failed: {err}")))?;
+        let payload = response.text().await.map_err(|err| {
+            let err = crate::provider::format_reqwest_error(&err);
+            AgentError::LlmApi(format!("Bedrock response read failed: {err}"))
+        })?;
         let json: Value = serde_json::from_str(&payload).map_err(|err| {
             AgentError::LlmApi(format!(
                 "Bedrock response JSON parse failed: {err}; body={payload}"
@@ -1110,7 +1110,9 @@ mod coverage_extra {
             .chat_completion(&[Message::user("hi")], &[], None, None, None, None)
             .await
             .unwrap_err();
-        assert!(read_err.to_string().contains("response read failed"));
+        assert!(read_err
+            .to_string()
+            .contains("response read failed: connection lost"));
 
         for (k, v) in saved {
             apply_env(k, v.as_deref());

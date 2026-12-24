@@ -1,0 +1,231 @@
+/// How the fixture server treats one connection, once it has read the request.
+#[derive(Clone, Copy)]
+enum Served {
+    /// Closes it without a reply.
+    Closed,
+    /// Sends the start of a reply, then closes it.
+    CutOff,
+    /// Keeps it open and sends nothing.
+    Silent,
+    /// Sends the start of a reply and nothing more, and keeps it open.
+    Stalled,
+    /// Sends a whole reply with this body.
+    Body(&'static str),
+}
+
+const FIXTURE_REPLY: &str = r#"{"model":"fixture-model","choices":[{"message":{"role":"assistant","content":"Recovered"},"finish_reason":"stop"}]}"#;
+
+/// Serves one connection for each item of `script` and closes any later one. The second value
+/// holds the requests it read.
+async fn flaky_server(script: Vec<Served>) -> (String, Arc<Mutex<Vec<String>>>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&requests);
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        let mut script = script.into_iter();
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 8192];
+            while !is_whole_request(&request) {
+                match socket.read(&mut buffer).await {
+                    Ok(read) if read > 0 => request.extend_from_slice(&buffer[..read]),
+                    _ => break,
+                }
+            }
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&request).into_owned());
+            let served = script.next().unwrap_or(Served::Closed);
+            let reply = match served {
+                Served::Closed | Served::Silent => String::new(),
+                Served::CutOff | Served::Stalled => {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n{\"model\":\"".to_string()
+                }
+                Served::Body(body) => format!(
+                    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            };
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            if matches!(served, Served::Silent | Served::Stalled) {
+                held.push(socket);
+            } else {
+                let _ = socket.shutdown().await;
+            }
+        }
+    });
+    (url, requests)
+}
+
+fn is_whole_request(request: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(request).to_ascii_lowercase();
+    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let length = head
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length:"))
+        .map_or(0, |length| length.trim().parse().unwrap());
+    body.len() >= length
+}
+
+/// Asks a server that treats its connections as `script` says. Returns the reply, the models
+/// requested and how many waits there were.
+async fn ask_flaky_server(
+    script: Vec<Served>,
+    time_limit: Option<f64>,
+    fallback: Option<&str>,
+) -> (Result<LlmResponse, AgentError>, Vec<String>, usize) {
+    let (url, requests) = flaky_server(script).await;
+    let provider = crate::provider::GenericProvider::new(url, "fixture-key", "primary-model")
+        .with_optional_request_timeout_seconds(time_limit);
+    let mut config = AgentConfig {
+        model: "openai:primary-model".into(),
+        ..AgentConfig::default()
+    };
+    config.retry.base_delay_ms = 1;
+    config.retry.fallback_model = fallback.map(Into::into);
+    let _home = isolate_route_learning_home(&mut config);
+    let waits = Arc::new(Mutex::new(0));
+    let counted = Arc::clone(&waits);
+    let agent = AgentLoop::new(config, Arc::new(ToolRegistry::new()), Arc::new(provider))
+        .with_callbacks(AgentCallbacks {
+            status_callback: Some(Arc::new(move |_, message| {
+                if message.starts_with("LLM API retry in") {
+                    *counted.lock().unwrap() += 1;
+                }
+            })),
+            ..AgentCallbacks::default()
+        });
+    let mut ctx = ContextManager::default_budget();
+    ctx.add_message(Message::user("hi"));
+    let reply = agent.call_llm_with_retry_inner(&ctx, &[], None, None).await;
+    let models = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(body).unwrap();
+            body["model"].as_str().unwrap().to_string()
+        })
+        .collect();
+    let waits = *waits.lock().unwrap();
+    (reply, models, waits)
+}
+
+#[tokio::test]
+async fn a_dropped_connection_is_tried_again_after_a_wait() {
+    // The provider reconnects once by itself, so the first wait follows the second connection.
+    let (reply, models, waits) = ask_flaky_server(
+        vec![
+            Served::Closed,
+            Served::Closed,
+            Served::CutOff,
+            Served::Body(FIXTURE_REPLY),
+        ],
+        None,
+        None,
+    )
+    .await;
+    let reply = reply.expect("the fourth connection answers");
+    assert_eq!(reply.message.content.as_deref(), Some("Recovered"));
+    assert_eq!(models, ["primary-model"; 4]);
+    assert_eq!(waits, 2);
+}
+
+#[tokio::test]
+async fn a_model_that_used_up_its_time_limit_is_not_waited_for_again() {
+    // The provider's own reconnect is the one other try.
+    let silent = vec![Served::Silent, Served::Silent, Served::Body(FIXTURE_REPLY)];
+    let stalled = vec![Served::Stalled, Served::Body(FIXTURE_REPLY)];
+    for (script, tries) in [(silent, 2), (stalled, 1)] {
+        let backup = Some("openai:backup-model");
+        let (reply, models, waits) = ask_flaky_server(script.clone(), Some(1.0), backup).await;
+        let reply = reply.expect("the backup answers");
+        assert_eq!(reply.message.content.as_deref(), Some("Recovered"));
+        let mut expected = vec!["primary-model"; tries];
+        expected.push("backup-model");
+        assert_eq!(models, expected);
+        assert_eq!(waits, 0);
+
+        // With no fallback of the user's, the built-in one gets no time limit of its own.
+        let (reply, models, waits) = ask_flaky_server(script, Some(1.0), None).await;
+        assert!(reply.is_err());
+        assert_eq!(models, vec!["primary-model"; tries]);
+        assert_eq!(waits, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_connection_that_stays_down_ends_with_the_built_in_fallback() {
+    let (reply, models, waits) = ask_flaky_server(vec![Served::CutOff; 5], None, None).await;
+    let error = reply.unwrap_err().to_string();
+    assert!(error.contains("connection lost"), "{error}");
+    assert_eq!(models[..4], ["primary-model"; 4]);
+    assert_eq!(models.len(), 5);
+    assert_ne!(models[4], "primary-model");
+    assert_eq!(waits, 3);
+}
+
+#[tokio::test]
+async fn only_transport_failures_of_a_whole_reply_are_worth_another_try() {
+    use crate::api_bridge::CodexProvider;
+    use crate::provider::{AnthropicProvider, GenericProvider, OpenRouterProvider};
+
+    let providers = |url: &str| -> Vec<Box<dyn LlmProvider>> {
+        vec![
+            Box::new(GenericProvider::new(url, "fixture-key", "fixture-model")),
+            Box::new(OpenRouterProvider::new("fixture-key").with_base_url(url)),
+            Box::new(AnthropicProvider::new("fixture-key").with_base_url(url)),
+            Box::new(CodexProvider::new("fixture-key").with_base_url(url)),
+        ]
+    };
+    for (index, name) in ["generic", "openrouter", "anthropic", "codex"].iter().enumerate() {
+        // The position in the text must not pass for an HTTP status.
+        let not_json: &'static str = Box::leak(format!("{}]", " ".repeat(502)).into_boxed_str());
+        for (served, class) in [
+            (Served::CutOff, ErrorClass::Retryable),
+            (Served::Body(not_json), ErrorClass::Fatal),
+        ] {
+            let (url, _) = flaky_server(vec![served]).await;
+            let error = providers(&url)[index]
+                .chat_completion(&[Message::user("hi")], &[], None, None, None, None)
+                .await
+                .unwrap_err();
+            assert_eq!(classify_error(&error.to_string()), class, "{name}: {error}");
+            let retried = class == ErrorClass::Retryable;
+            assert_eq!(is_transient_stream_error(&error), retried, "{name}: {error}");
+        }
+    }
+
+    // A request that ran out of time is not sent again at once.
+    let (url, _) = flaky_server(vec![Served::Silent, Served::Silent]).await;
+    let error = GenericProvider::new(url, "fixture-key", "fixture-model")
+        .with_request_timeout_seconds(0.2)
+        .chat_completion(&[Message::user("hi")], &[], None, None, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(classify_error(&error.to_string()), ErrorClass::Retryable, "{error}");
+    assert!(!is_transient_stream_error(&error), "{error}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_reads_as_a_failed_one() {
+    // A connected client occupies its local port and refuses new connections to it.
+    let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = tokio::net::TcpStream::connect(peer.local_addr().unwrap())
+        .await
+        .unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let error = crate::provider::GenericProvider::new(url, "fixture-key", "fixture-model")
+        .chat_completion(&[Message::user("hi")], &[], None, None, None, None)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains(": connection failed: "), "{error}");
+    assert_eq!(classify_error(&error.to_string()), ErrorClass::Retryable);
+}
