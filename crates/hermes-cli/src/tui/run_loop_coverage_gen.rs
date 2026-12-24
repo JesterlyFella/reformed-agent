@@ -1,5 +1,84 @@
-use super::{tui_event, TerminalEvent};
-use crossterm::event::{Event as CrosstermEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use super::{next_events, tui_event, TerminalEvent, PASTED_KEY_GAP};
+use crossterm::event::{
+    Event as CrosstermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent,
+    MouseEventKind,
+};
+use std::time::Duration;
+
+/// The press and release of each key, as Windows reports typed and pasted text.
+fn windows_keys(text: &str) -> Vec<CrosstermEvent> {
+    text.chars()
+        .flat_map(|c| {
+            let (code, modifiers) = match c {
+                '\n' => (KeyCode::Enter, KeyModifiers::NONE),
+                '\t' => (KeyCode::Tab, KeyModifiers::NONE),
+                '@' => (KeyCode::Char(c), KeyModifiers::CONTROL | KeyModifiers::ALT),
+                c if c.is_uppercase() => (KeyCode::Char(c), KeyModifiers::SHIFT),
+                c => (KeyCode::Char(c), KeyModifiers::NONE),
+            };
+            [KeyEventKind::Press, KeyEventKind::Release]
+                .map(|kind| CrosstermEvent::Key(KeyEvent::new_with_kind(code, modifiers, kind)))
+        })
+        .collect()
+}
+
+/// What [`next_events`] gives when `events` are ready, and how many of them it leaves.
+fn read_from(events: &[CrosstermEvent], gap: Option<Duration>) -> (Vec<CrosstermEvent>, usize) {
+    let mut ready = events.iter().cloned();
+    let read = next_events(|_| ready.next(), gap);
+    (read, ready.len())
+}
+
+#[test]
+fn lines_pasted_as_keys_become_one_paste() {
+    let gap = Some(PASTED_KEY_GAP);
+    let paste = |text: &str| CrosstermEvent::Paste(text.to_string());
+    for text in ["one\ntwo", "\n\tif A@b:\n\n", "a\nb"] {
+        assert_eq!(read_from(&windows_keys(text), gap), (vec![paste(text)], 0));
+    }
+    // What ends the paste comes after it, and later events wait.
+    let mut events = windows_keys("a\nb");
+    events.extend([CrosstermEvent::Resize(80, 24), CrosstermEvent::FocusLost]);
+    assert_eq!(
+        read_from(&events, gap),
+        (vec![paste("a\nb"), CrosstermEvent::Resize(80, 24)], 1)
+    );
+}
+
+#[test]
+fn typed_keys_stay_keys() {
+    let gap = Some(PASTED_KEY_GAP);
+    for text in ["", "a", "\n", "ab\n", "ab\n\n", "one line"] {
+        let keys = windows_keys(text);
+        assert_eq!(read_from(&keys, gap), (keys.clone(), 0), "{text:?}");
+    }
+    // A line break with a modifier is a shortcut, not pasted text.
+    let mut keys = windows_keys("a");
+    keys.push(CrosstermEvent::Key(KeyEvent::new(
+        KeyCode::Enter,
+        KeyModifiers::ALT,
+    )));
+    keys.extend(windows_keys("b"));
+    assert_eq!(read_from(&keys, gap), (keys[..3].to_vec(), 2));
+    // Without a gap, one event is read at a time.
+    let keys = windows_keys("a\nb");
+    assert_eq!(read_from(&keys, None), (keys[..1].to_vec(), 5));
+}
+
+#[test]
+fn keys_are_awaited_for_the_gap_only() {
+    let mut waits = Vec::new();
+    let mut ready = windows_keys("a").into_iter();
+    next_events(
+        |wait| {
+            waits.push(wait);
+            ready.next()
+        },
+        Some(PASTED_KEY_GAP),
+    );
+    assert_eq!(waits[0], Duration::from_millis(16));
+    assert_eq!(waits[1..], [PASTED_KEY_GAP, PASTED_KEY_GAP]);
+}
 
 #[test]
 fn focus_changes_do_not_schedule_terminal_input() {
