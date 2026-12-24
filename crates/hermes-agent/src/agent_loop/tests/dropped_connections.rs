@@ -81,14 +81,38 @@ async fn ask_flaky_server(
     fallback: Option<&str>,
 ) -> (Result<LlmResponse, AgentError>, Vec<String>, usize) {
     let (url, requests) = flaky_server(script).await;
+    let retry = RetryConfig {
+        fallback_model: fallback.map(Into::into),
+        ..RetryConfig::default()
+    };
+    let (reply, waits) = ask_server(url, time_limit, retry).await;
+    let models = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(body).unwrap();
+            body["model"].as_str().unwrap().to_string()
+        })
+        .collect();
+    (reply, models, waits)
+}
+
+/// Asks the server at `url`. Returns the reply and how many waits there were.
+async fn ask_server(
+    url: String,
+    time_limit: Option<f64>,
+    retry: RetryConfig,
+) -> (Result<LlmResponse, AgentError>, usize) {
     let provider = crate::provider::GenericProvider::new(url, "fixture-key", "primary-model")
         .with_optional_request_timeout_seconds(time_limit);
     let mut config = AgentConfig {
         model: "openai:primary-model".into(),
+        retry,
         ..AgentConfig::default()
     };
     config.retry.base_delay_ms = 1;
-    config.retry.fallback_model = fallback.map(Into::into);
     let _home = isolate_route_learning_home(&mut config);
     let waits = Arc::new(Mutex::new(0));
     let counted = Arc::clone(&waits);
@@ -104,18 +128,8 @@ async fn ask_flaky_server(
     let mut ctx = ContextManager::default_budget();
     ctx.add_message(Message::user("hi"));
     let reply = agent.call_llm_with_retry_inner(&ctx, &[], None, None).await;
-    let models = requests
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|request| {
-            let (_, body) = request.split_once("\r\n\r\n").unwrap();
-            let body: Value = serde_json::from_str(body).unwrap();
-            body["model"].as_str().unwrap().to_string()
-        })
-        .collect();
     let waits = *waits.lock().unwrap();
-    (reply, models, waits)
+    (reply, waits)
 }
 
 #[tokio::test]
@@ -215,17 +229,24 @@ async fn only_transport_failures_of_a_whole_reply_are_worth_another_try() {
 }
 
 #[tokio::test]
-async fn a_refused_connection_reads_as_a_failed_one() {
+async fn a_server_that_cannot_be_reached_is_only_asked_again_after_a_wait() {
     // A connected client occupies its local port and refuses new connections to it.
     let peer = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let socket = tokio::net::TcpStream::connect(peer.local_addr().unwrap())
         .await
         .unwrap();
     let url = format!("http://{}", socket.local_addr().unwrap());
-    let error = crate::provider::GenericProvider::new(url, "fixture-key", "fixture-model")
-        .chat_completion(&[Message::user("hi")], &[], None, None, None, None)
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains(": connection failed: "), "{error}");
-    assert_eq!(classify_error(&error.to_string()), ErrorClass::Retryable);
+    let retry = RetryConfig {
+        max_retries: 1,
+        ..RetryConfig::default()
+    };
+    let (reply, waits) = ask_server(url, None, retry).await;
+    let error = reply.unwrap_err();
+    assert_eq!(waits, 1);
+    // Another try at once would fail the same way.
+    assert!(!is_transient_stream_error(&error), "{error}");
+    // The built-in fallback model would go to the same server.
+    let error = error.to_string();
+    assert!(error.contains(": connection could not be opened: "), "{error}");
+    assert!(!error.contains("failover"), "{error}");
 }

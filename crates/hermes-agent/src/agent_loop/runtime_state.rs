@@ -284,6 +284,7 @@ pub(crate) fn is_transient_stream_error(err: &AgentError) -> bool {
         let lower = msg.to_lowercase();
         if lower.contains(crate::provider::CROSS_ORIGIN_REDIRECT_ERR_LOWER)
             || lower.contains(crate::provider::NO_REPLY_IN_TIME)
+            || lower.contains(crate::provider::NO_CONNECTION)
         {
             return false;
         }
