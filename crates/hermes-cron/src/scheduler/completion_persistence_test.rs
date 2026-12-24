@@ -520,14 +520,13 @@ async fn cron_completion_reports_failures_and_persists_manual_recovery() {
     assert!(!scheduled_error.ok);
     assert_eq!(scheduled_error.error.as_deref(), Some(execution_error));
     wait_for_idle(&scheduler, &id).await;
-    assert_eq!(
-        scheduler.get_job(&id).await.unwrap().status,
-        JobStatus::Failed
-    );
-    assert_eq!(
-        persistence.load_jobs().await.unwrap()[0].status,
-        JobStatus::Failed
-    );
+    // The run counts and the job keeps its schedule: a bad run must not end it.
+    let after_failure = scheduler.get_job(&id).await.unwrap();
+    assert_eq!(after_failure.status, JobStatus::Active);
+    assert_eq!(after_failure.run_count, prior_runs + 1);
+    assert_eq!(after_failure.last_output, None);
+    assert!(after_failure.next_run > after_failure.last_run);
+    assert_eq!(persistence.load_jobs().await.unwrap(), [after_failure]);
 
     let result = scheduler.run_job(&id).await.unwrap();
     assert_eq!(result.total_turns, 2);
@@ -542,7 +541,7 @@ async fn cron_completion_reports_failures_and_persists_manual_recovery() {
     );
     let job = scheduler.get_job(&id).await.unwrap();
     assert_eq!(job.status, JobStatus::Active);
-    assert_eq!(job.run_count, prior_runs);
+    assert_eq!(job.run_count, prior_runs + 1);
     assert!(job.last_run.is_some());
     assert_eq!(
         job.last_output.as_deref(),

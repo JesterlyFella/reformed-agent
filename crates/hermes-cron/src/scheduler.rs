@@ -527,7 +527,7 @@ impl CronScheduler {
                 }
                 None => {
                     if !rescheduled && completed.status == JobStatus::Active {
-                        completed.mark_failed();
+                        completed.mark_run_failed(scheduled_at);
                     }
                 }
             }
