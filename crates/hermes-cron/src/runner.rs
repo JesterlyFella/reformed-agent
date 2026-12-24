@@ -23,8 +23,8 @@ use hermes_agent::skill_orchestrator::parse_frontmatter;
 use hermes_agent::{AgentConfig, AgentLoop};
 use hermes_config::{load_config, load_prefill_messages, GatewayConfig};
 use hermes_core::{
-    subprocess::CommandNoWindowExt, AgentError, AgentResult, LlmProvider, Message, Skill,
-    ToolSchema,
+    subprocess::CommandNoWindowExt, windows_shell::posix_shell, AgentError, AgentResult,
+    LlmProvider, Message, Skill, ToolSchema,
 };
 use hermes_skills::SkillGuard;
 use hermes_tools::{SharedBrowser, ToolRegistry as ToolsetRegistry, ToolsetManager};
@@ -63,14 +63,9 @@ static CRON_PROMPT_BLOCK_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> = LazyLo
 });
 
 const DEFAULT_SCRIPT_TIMEOUT_SECS: u64 = 120;
-/// Runs inline scripts and `.sh`/`.bash` files when no shell is configured.
-#[cfg(not(windows))]
+/// Runs inline scripts and `.sh`/`.bash` files when no shell is configured,
+/// except on Windows, which has no such file.
 const DEFAULT_SCRIPT_SHELL: &str = "/bin/bash";
-/// Windows has no `/bin/bash`, and it searches its system folder before PATH,
-/// where WSL can install a `bash.exe`; so take `sh` from PATH (Git for Windows
-/// or MSYS2), as the local terminal backend does.
-#[cfg(windows)]
-const DEFAULT_SCRIPT_SHELL: &str = "sh";
 const MAX_SCRIPT_OUTPUT_CHARS: usize = 64_000;
 const CRON_PLATFORM: &str = "cron";
 const CRON_DEFAULT_TOOLSET: &str = "hermes-cron";
@@ -183,7 +178,12 @@ fn python_for_scripts() -> String {
         .unwrap_or_else(|| "python3".to_string())
 }
 
-fn shell_for_inline_script(job: &CronJob) -> String {
+fn default_script_shell() -> Result<String, CronError> {
+    posix_shell(DEFAULT_SCRIPT_SHELL)
+        .map_err(|e| CronError::Scheduler(format!("script execution failed: {e}")))
+}
+
+fn shell_for_inline_script(job: &CronJob) -> Result<String, CronError> {
     job.script_shell
         .clone()
         .filter(|v| !v.trim().is_empty())
@@ -192,7 +192,7 @@ fn shell_for_inline_script(job: &CronJob) -> String {
                 .ok()
                 .filter(|v| !v.trim().is_empty())
         })
-        .unwrap_or_else(|| DEFAULT_SCRIPT_SHELL.to_string())
+        .map_or_else(default_script_shell, Ok)
 }
 
 fn has_invisible_unicode(text: &str) -> bool {
@@ -309,22 +309,22 @@ fn without_verbatim_disk_prefix(path: PathBuf) -> PathBuf {
     }
 }
 
-fn command_for_script_path(script_path: &Path) -> Command {
+fn command_for_script_path(script_path: &Path) -> Result<Command, CronError> {
     let ext = script_path
         .extension()
         .and_then(|v| v.to_str())
         .map(|v| v.to_ascii_lowercase())
         .unwrap_or_default();
     if ext == "sh" || ext == "bash" {
-        let mut command = Command::new(DEFAULT_SCRIPT_SHELL);
+        let mut command = Command::new(default_script_shell()?);
         command.arg(script_path);
         command.suppress_windows_console();
-        command
+        Ok(command)
     } else {
         let mut command = Command::new(python_for_scripts());
         command.arg(script_path);
         command.suppress_windows_console();
-        command
+        Ok(command)
     }
 }
 
@@ -821,9 +821,9 @@ impl CronRunner {
             .await
             .map_err(CronError::Scheduler)?;
         let mut command = if let Some(script_path) = resolve_cron_script_path(script)? {
-            command_for_script_path(&script_path)
+            command_for_script_path(&script_path)?
         } else {
-            let shell = shell_for_inline_script(job);
+            let shell = shell_for_inline_script(job)?;
             let mut command = Command::new(shell);
             command.arg("-lc").arg(script);
             command.suppress_windows_console();
@@ -1535,6 +1535,20 @@ tools_config:
             .find_map(|m| m.content.clone())
             .unwrap_or_default();
         assert_eq!(reply.trim(), "watchdog-ok");
+    }
+
+    #[test]
+    fn test_scripts_without_a_configured_shell_use_the_platform_shell() {
+        let _lock = crate::test_env_lock();
+        let _shell = EnvGuard::remove("HERMES_CRON_SCRIPT_SHELL");
+        let shell = default_script_shell().unwrap();
+        // On Windows a bare `sh` is found only where PATH lists its folder,
+        // which the Git for Windows installer does not do.
+        assert!(Path::new(&shell).is_absolute(), "{shell}");
+        let command = command_for_script_path(Path::new("job.SH")).unwrap();
+        assert_eq!(command.as_std().get_program(), shell.as_str());
+        let job = CronJob::new("* * * * *", "unused");
+        assert_eq!(shell_for_inline_script(&job).unwrap(), shell);
     }
 
     #[test]

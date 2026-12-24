@@ -144,7 +144,7 @@ fn command_for_python_script_uses_python_interpreter() {
     let _lock = crate::test_env_lock();
     let _a = EnvGuard::set("HERMES_CRON_PYTHON", "python-cov-gen");
     let script = Path::new("job.py");
-    let command = command_for_script_path(script);
+    let command = command_for_script_path(script).unwrap();
     assert_eq!(
         command.as_std().get_program(),
         std::ffi::OsStr::new("python-cov-gen")
@@ -152,10 +152,10 @@ fn command_for_python_script_uses_python_interpreter() {
     let args: Vec<_> = command.as_std().get_args().collect();
     assert_eq!(args, vec![std::ffi::OsStr::new("job.py")]);
 
-    let command = command_for_script_path(Path::new("job.SH"));
+    let command = command_for_script_path(Path::new("job.SH")).unwrap();
     assert_eq!(
         command.as_std().get_program(),
-        std::ffi::OsStr::new(DEFAULT_SCRIPT_SHELL)
+        std::ffi::OsStr::new(&default_script_shell().unwrap())
     );
 }
 
