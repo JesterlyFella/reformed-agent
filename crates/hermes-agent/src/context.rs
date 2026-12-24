@@ -373,6 +373,25 @@ pub struct ContextManager {
     pruned_originals: Vec<Vec<Message>>,
 }
 
+/// What one image counts as in the context budget, whatever its file size.
+const IMAGE_CHARS: usize = hermes_intelligence::model_metadata::IMAGE_TOKEN_ESTIMATE as usize * 4;
+
+/// The size of `message`'s content. An attached image is base64 text in the
+/// content, but the model does not read it as text.
+fn content_chars(message: &Message) -> usize {
+    let content = message.content.as_deref().unwrap_or_default();
+    let Some(parts) = crate::provider::parse_acp_multimodal_parts(content) else {
+        return content.len();
+    };
+    let part_chars = |part: &serde_json::Value| match part["type"].as_str() {
+        Some("image_url" | "input_image" | "image") => IMAGE_CHARS,
+        _ => part["text"]
+            .as_str()
+            .map_or_else(|| part.to_string().len(), str::len),
+    };
+    parts.iter().map(part_chars).sum()
+}
+
 /// The tool results `after` replaced, each after a copy of the assistant
 /// message that called it, trimmed to the calls whose results were replaced.
 fn replaced_with_calls(before: &[Message], after: &[Message]) -> Vec<Message> {
@@ -489,15 +508,6 @@ impl ContextManager {
     /// Older messages are removed from the middle until the total fits.
     pub fn truncate_to_budget(&mut self, budget: &BudgetConfig) {
         let max_chars = budget.max_aggregate_chars.min(self.max_context_chars);
-        let total_chars: usize = self
-            .messages
-            .iter()
-            .map(|m| m.content.as_deref().map(|c| c.len()).unwrap_or(0))
-            .sum();
-
-        if total_chars <= max_chars {
-            return;
-        }
 
         // Identify system messages (to preserve) and the last user message
         let system_end = self
@@ -508,13 +518,7 @@ impl ContextManager {
 
         // Keep removing oldest non-system messages until we're under budget
         loop {
-            let current_total: usize = self
-                .messages
-                .iter()
-                .map(|m| m.content.as_deref().map(|c| c.len()).unwrap_or(0))
-                .sum();
-
-            if current_total <= max_chars {
+            if self.total_chars() <= max_chars {
                 break;
             }
 
@@ -643,12 +647,10 @@ impl ContextManager {
         self.prefill = None;
     }
 
-    /// Calculate the total character count of all message content.
+    /// Calculate the total character count of all message content, with a
+    /// fixed estimate for each image.
     pub fn total_chars(&self) -> usize {
-        self.messages
-            .iter()
-            .map(|m| m.content.as_deref().map(|c| c.len()).unwrap_or(0))
-            .sum()
+        self.messages.iter().map(content_chars).sum()
     }
 
     /// Configured maximum context character budget (same units as [`Self::total_chars`]).

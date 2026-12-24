@@ -75,6 +75,80 @@ mod tests {
 
     // ---- ContextCompressor tests ----
 
+    fn attachment(parts: serde_json::Value) -> Message {
+        let prefix = crate::provider::ACP_MULTIMODAL_PREFIX;
+        Message::user(format!("{prefix}{parts}"))
+    }
+
+    fn screenshot() -> Message {
+        let url = format!("data:image/png;base64,{}", "A".repeat(300_000));
+        attachment(serde_json::json!([
+            {"type": "text", "text": "What is this?"},
+            {"type": "image_url", "image_url": {"url": url}},
+        ]))
+    }
+
+    fn history_of(messages: impl IntoIterator<Item = Message>) -> ContextManager {
+        let mut context = ContextManager::default_budget();
+        messages.into_iter().for_each(|m| context.add_message(m));
+        context
+    }
+
+    #[test]
+    fn a_screenshot_does_not_compact_the_conversation() {
+        let mut messages: Vec<Message> = (0..10)
+            .map(|i| Message::user(format!("Question {i}")))
+            .collect();
+        messages.push(screenshot());
+        let mut context = history_of(messages.clone());
+
+        assert_eq!(context.total_chars(), 10 * 10 + 13 + 6_000);
+        context.compress();
+
+        assert_eq!(context.get_messages(), messages);
+        assert!(context.compressed_transcripts().is_empty());
+    }
+
+    #[test]
+    fn only_the_images_of_an_attachment_count_as_an_estimate() {
+        let data = "A".repeat(50_000);
+        let size = |parts| history_of([attachment(parts)]).total_chars();
+        for image in [
+            serde_json::json!({"type": "image_url", "image_url": {"url": data}}),
+            serde_json::json!({"type": "input_image", "image_url": data}),
+            serde_json::json!({"type": "image", "data": data}),
+        ] {
+            assert_eq!(size(serde_json::json!([image, image])), 12_000, "{}", image["type"]);
+        }
+
+        let text = serde_json::json!({"type": "text", "text": data});
+        let image = serde_json::json!({"type": "image", "data": data});
+        assert_eq!(size(serde_json::json!([text, image])), 56_000);
+
+        let file = serde_json::json!({"type": "file", "name": "plan.pdf"});
+        assert_eq!(size(serde_json::json!([file])), file.to_string().len());
+
+        let broken = Message::user(format!("{}[{data}", crate::provider::ACP_MULTIMODAL_PREFIX));
+        let written = broken.content.as_ref().map(String::len);
+        assert_eq!(Some(history_of([broken]).total_chars()), written);
+    }
+
+    #[test]
+    fn truncation_does_not_count_image_data_as_text() {
+        let texts = ["first", "second", "third"].map(Message::user);
+        let mut context = history_of(texts.into_iter().chain([screenshot()]));
+        let mut budget = BudgetConfig {
+            max_result_size_chars: 100_000,
+            max_aggregate_chars: 5 + 6 + 5 + 13 + 6_000,
+        };
+        context.truncate_to_budget(&budget);
+        assert_eq!(context.len(), 4);
+
+        budget.max_aggregate_chars -= 1;
+        context.truncate_to_budget(&budget);
+        assert_eq!(context.len(), 3, "one removal is enough");
+    }
+
     #[test]
     fn test_compressor_no_op_when_small() {
         let compressor = ContextCompressor::new(4);
