@@ -205,6 +205,8 @@ pub fn parse_session_history(fallback_id: &str, value: Value) -> Result<SessionH
         .as_u64()
         .and_then(|n| usize::try_from(n).ok())
         .unwrap_or(messages.len());
+    let pending = value["pending"].as_array().into_iter().flatten();
+    messages.extend(pending.filter_map(parse_pending_row));
 
     Ok(SessionHistory {
         session_id,
@@ -234,6 +236,24 @@ fn parse_message_row(idx: usize, row: &Value) -> ChatMessageView {
         blocks,
         status: MessageStatus::Complete,
     }
+}
+
+/// The message of a turn that runs or waits, which the gateway saves only when the turn ends. The
+/// notice about the previous reply covers a turn whose state is `unknown`.
+fn parse_pending_row(row: &Value) -> Option<ChatMessageView> {
+    if !matches!(row["status"].as_str(), Some("started" | "queued")) {
+        return None;
+    }
+    let id = row["input_id"]
+        .as_str()
+        .or_else(|| row["admission_id"].as_str())?;
+    Some(ChatMessageView {
+        id: format!("user-{id}"),
+        role: MessageRole::User,
+        content: bound_utf8(row["text"].as_str()?, MAX_INPUT_BYTES).to_owned(),
+        blocks: Vec::new(),
+        status: MessageStatus::Complete,
+    })
 }
 
 fn parse_role(raw: &str) -> MessageRole {
