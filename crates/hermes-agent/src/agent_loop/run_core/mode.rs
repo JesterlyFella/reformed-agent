@@ -17,6 +17,17 @@ struct StreamDriver {
 enum LlmAttemptOutcome {
     Response(LlmResponse),
     EarlyReturn(Result<AgentResult, AgentError>),
+    /// The request was refused as too long, and the user saw no reply text from it.
+    TooLong(AgentError),
+}
+
+impl LlmAttemptOutcome {
+    fn failed(err: AgentError, text_shown: bool) -> Self {
+        if !text_shown && classify_error(&err.to_string()) == ErrorClass::ContextOverflow {
+            return Self::TooLong(err);
+        }
+        Self::EarlyReturn(Err(err))
+    }
 }
 
 impl StreamDriver {
@@ -271,7 +282,8 @@ async fn call_streaming_attempt(
                 api_elapsed,
                 false,
             );
-            LlmAttemptOutcome::EarlyReturn(Err(e))
+            let text_shown = !seen.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+            LlmAttemptOutcome::failed(e, text_shown)
         }
     };
     if matches!(outcome, LlmAttemptOutcome::EarlyReturn(Err(_))) {
@@ -333,7 +345,7 @@ async fn call_blocking_attempt(
                 api_elapsed,
                 false,
             );
-            LlmAttemptOutcome::EarlyReturn(Err(e))
+            LlmAttemptOutcome::failed(e, false)
         }
     }
 }

@@ -171,6 +171,8 @@ const CONTEXT_OVERFLOW_PHRASES: &[&str] = &[
     "context_length_exceeded",
     "input is too long",
     "prompt is too long",
+    // `AgentError::ContextTooLong`, which Bedrock errors become.
+    "context too long",
     "reduce the length",
 ];
 
