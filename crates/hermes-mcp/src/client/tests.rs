@@ -816,7 +816,7 @@ async fn a_replaced_server_that_never_closes_does_not_hold_up_its_replacement() 
 }
 
 #[tokio::test(start_paused = true)]
-async fn manager_marks_server_unavailable_after_one_failed_keepalive_reconnect() {
+async fn manager_hides_a_server_that_went_down_and_keeps_trying_to_reach_it() {
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
@@ -873,9 +873,14 @@ async fn manager_marks_server_unavailable_after_one_failed_keepalive_reconnect()
     assert!(!manager.clients["srv"].available.load(Ordering::SeqCst));
     assert!(!manager.is_connected("srv"));
 
-    tokio::time::sleep(interval * 2).await;
+    for (attempts, wait) in (2..).zip([5, 10, 20, 40, 80, 160, 300, 300]) {
+        tokio::time::sleep(Duration::from_secs(wait) - Duration::from_millis(1)).await;
+        assert_eq!(reconnect_attempts.load(Ordering::SeqCst), attempts - 1);
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(reconnect_attempts.load(Ordering::SeqCst), attempts);
+        assert!(!manager.is_connected("srv"));
+    }
     assert_eq!(pings(), 2);
-    assert_eq!(reconnect_attempts.load(Ordering::SeqCst), 1);
     manager
         .disconnect("srv")
         .await

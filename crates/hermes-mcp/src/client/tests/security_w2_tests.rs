@@ -1,6 +1,7 @@
 use super::*;
 use crate::client::{
     extract_mcp_error_message, is_mcp_server_config_suspicious, write_mcp_image_cache_file,
+    MCP_RECONNECT_FIRST_WAIT_SECS,
 };
 
 fn shell(script: &str) -> McpServerConfig {
@@ -311,6 +312,65 @@ async fn manager_connect_deduplicates_tools_replaces_clients_and_wires_sampling(
         .expect("loopback stub exit")
         .unwrap();
     manager.disconnect("dup").await.unwrap();
+}
+
+/// Gives a token only while `up` is set, like a server behind a broken network.
+struct AuthWhileUp(Arc<AtomicBool>);
+
+#[async_trait]
+impl crate::auth::McpAuthProvider for AuthWhileUp {
+    async fn get_token(&self) -> Result<String, McpError> {
+        if self.0.load(Ordering::SeqCst) {
+            Ok("token".to_string())
+        } else {
+            Err(McpError::ConnectionError("the network is down".to_string()))
+        }
+    }
+
+    fn provider_type(&self) -> &str {
+        "fixture"
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_comes_back_is_available_again() {
+    let timeout = std::time::Duration::from_secs(4);
+    let reconnected = Arc::new(tokio::sync::Notify::new());
+    let (url, stub) = spawn_loopback_http_mcp_stub(1, Some(Arc::clone(&reconnected))).await;
+    let _stub_guard = AbortOnDrop(stub.abort_handle());
+    let up = Arc::new(AtomicBool::new(false));
+    let config = McpServerConfig::http(&url)
+        .with_keepalive_interval(MIN_MCP_KEEPALIVE_INTERVAL_SECS)
+        .with_auth(Arc::new(AuthWhileUp(Arc::clone(&up))));
+    let mut manager = McpManager::new(Arc::new(hermes_tools::ToolRegistry::new()));
+    tokio::time::pause();
+    let interval = mcp_keepalive_interval_duration(&config);
+    manager
+        .connect_with_transport_for_test("srv", config, Box::new(no_tools_server()))
+        .await
+        .unwrap();
+    let available = Arc::clone(&manager.clients["srv"].available);
+
+    // The first ping gets no answer, and the reconnect gets no token.
+    tokio::time::sleep(interval + std::time::Duration::from_millis(1)).await;
+    assert!(!available.load(Ordering::SeqCst));
+
+    up.store(true, Ordering::SeqCst);
+    let retry = std::time::Duration::from_secs(MCP_RECONNECT_FIRST_WAIT_SECS);
+    tokio::time::advance(retry).await;
+    tokio::time::resume();
+    tokio::time::timeout(timeout, reconnected.notified())
+        .await
+        .expect("the server is tried again");
+    tokio::time::timeout(timeout, async {
+        while !available.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the tools are back");
+    assert!(manager.is_connected("srv"));
+    manager.disconnect("srv").await.unwrap();
 }
 
 #[tokio::test]
