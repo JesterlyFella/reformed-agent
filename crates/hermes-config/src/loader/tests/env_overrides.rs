@@ -720,6 +720,72 @@ fn dotenv_files_never_set_or_change_the_recorded_plugins_switch() {
 }
 
 #[test]
+fn an_env_file_saved_by_windows_powershell_keeps_every_key() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let text = "SAMPLE_FIRST=1\r\nSAMPLE_SECOND=zwei \u{e4}\r\n";
+    let utf16 = |mark: u16, bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        std::iter::once(mark)
+            .chain(text.encode_utf16())
+            .flat_map(bytes)
+            .collect()
+    };
+    let expected = [("SAMPLE_FIRST", "1"), ("SAMPLE_SECOND", "zwei \u{e4}")];
+    for saved in [
+        text.as_bytes().to_vec(),
+        format!("\u{feff}{text}").into_bytes(),
+        utf16(0xFEFF, u16::to_le_bytes),
+        utf16(0xFEFF, u16::to_be_bytes),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let env = home.path().join(".env");
+
+        // Changing one key keeps the others.
+        std::fs::write(&env, &saved).unwrap();
+        assert!(set_env_file_value(&env, "SAMPLE_FIRST", Some("2")).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&env).unwrap(),
+            "SAMPLE_FIRST=2\nSAMPLE_SECOND=zwei \u{e4}\n"
+        );
+
+        // Reading saves the file as UTF-8, for readers that know nothing else.
+        std::fs::write(&env, &saved).unwrap();
+        let values = dotenv_values_in(home.path());
+        assert_eq!(
+            std::fs::read_to_string(&env).unwrap(),
+            "SAMPLE_FIRST=1\nSAMPLE_SECOND=zwei \u{e4}\n"
+        );
+
+        std::fs::write(&env, &saved).unwrap();
+        load_dotenv_file(&env);
+        for (key, value) in expected {
+            assert_eq!(values.get(key).map(String::as_str), Some(value));
+            assert_eq!(std::env::var(key).as_deref(), Ok(value));
+            // SAFETY: test process serialises env mutation via ENV_LOCK.
+            unsafe { std::env::remove_var(key) };
+        }
+    }
+}
+
+#[test]
+fn an_env_file_that_is_not_text_is_left_alone() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for saved in [
+        &b"SAMPLE_BAD=\xFF\n"[..],
+        &b"\xFF\xFES\0A"[..],
+        &b"\xFF\xFE\0\xD8"[..],
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let env = home.path().join(".env");
+        std::fs::write(&env, saved).unwrap();
+        assert!(dotenv_values_in(home.path()).is_empty());
+        assert!(load_dotenv_file(&env).is_empty());
+        let error = set_env_file_value(&env, "SAMPLE_BAD", Some("1")).unwrap_err();
+        assert!(error.to_string().contains("save it as UTF-8"), "{error}");
+        assert_eq!(std::fs::read(&env).unwrap(), saved);
+    }
+}
+
+#[test]
 fn load_config_keeping_env_reads_the_home_without_loading_its_env_file() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = tempfile::tempdir().expect("home tempdir");

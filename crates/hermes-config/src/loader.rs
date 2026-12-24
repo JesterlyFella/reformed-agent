@@ -1597,7 +1597,7 @@ pub fn project_env_values(home: &Path) -> Option<std::collections::HashMap<Strin
     let Some(path) = project_env_path(home) else {
         return Some(values);
     };
-    let contents = sanitize_env_lines(&std::fs::read_to_string(path).ok()?);
+    let contents = sanitize_env_lines(&read_env_text(&path).ok()?);
     for (key, value) in contents.lines().filter_map(dotenv_assignment) {
         let name = env_name_key(key);
         let denied = PROJECT_ENV_DENYLIST.contains(&name.as_str())
@@ -1689,9 +1689,20 @@ fn startup_only_on(key: &str, ignores_case: bool) -> bool {
 /// [`env_name_key`] for [`proxy_env_steps`].
 fn load_dotenv_file(path: &Path) -> std::collections::BTreeMap<String, String> {
     let mut proxy_env = std::collections::BTreeMap::new();
-    let contents = match std::fs::read_to_string(path) {
+    let contents = match read_env_text(path) {
         Ok(c) => c,
-        Err(_) => return proxy_env,
+        Err(err) => {
+            // Once, and not through `tracing`, as for an ignored project file.
+            static REPORT: std::sync::Once = std::sync::Once::new();
+            REPORT.call_once(|| {
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "Could not read {}, so none of its keys are set: {err}",
+                    path.display()
+                );
+            });
+            return proxy_env;
+        }
     };
 
     for (key, value) in dotenv_assignments(&contents) {
@@ -1704,6 +1715,27 @@ fn load_dotenv_file(path: &Path) -> std::collections::BTreeMap<String, String> {
         }
     }
     proxy_env
+}
+
+/// The text of the `.env` file at `path`. Windows PowerShell saves text as UTF-16, or as UTF-8
+/// behind a byte order mark, which would otherwise become part of the first key's name.
+fn read_env_text(path: &Path) -> std::io::Result<String> {
+    fn utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> Option<String> {
+        let units = bytes.chunks(2).map(|pair| pair.try_into().map(unit));
+        String::from_utf16(&units.collect::<Result<Vec<u16>, _>>().ok()?).ok()
+    }
+    let bytes = std::fs::read(path)?;
+    let text = match bytes.as_slice() {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] | rest => String::from_utf8(rest.to_vec()).ok(),
+    };
+    text.ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the file is neither UTF-8 nor UTF-16 text; save it as UTF-8",
+        )
+    })
 }
 
 /// Split a `.env` line into its trimmed key and raw value. Blank lines,
@@ -1723,12 +1755,14 @@ pub fn dotenv_assignment(line: &str) -> Option<(&str, &str)> {
     (!key.is_empty()).then_some((key, value))
 }
 
+/// Repairs the assignments in the file at `path` and saves it as UTF-8, the only encoding that
+/// other readers of the file know.
 fn sanitize_env_file_if_needed(path: &Path) {
-    let Ok(original) = std::fs::read_to_string(path) else {
+    let Ok(original) = read_env_text(path) else {
         return;
     };
     let sanitized = sanitize_env_lines(&original);
-    if sanitized != original {
+    if std::fs::read(path).is_ok_and(|saved| saved != sanitized.as_bytes()) {
         let _ = atomic_write_bytes(path, sanitized.as_bytes());
     }
 }
