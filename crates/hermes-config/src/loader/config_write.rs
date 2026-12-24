@@ -94,9 +94,20 @@ pub fn set_user_config_value(
         }
         // A profile that does not validate yet has no routes to compare.
         let before = validate_user_config_value(&root).ok();
-        let changed = config_path::set_yaml_path(&mut root, key, scalar_yaml_value(value))?;
+        let mut as_text = root.clone();
+        let mut changed = config_path::set_yaml_path(&mut root, key, scalar_yaml_value(value))?;
+        let after = match validate_user_config_value(&root) {
+            Ok(config) => config,
+            Err(refused) => {
+                // The setting may hold text: `off` is a progress mode and a chat ID is not a count.
+                let text = serde_yaml::Value::String(value.to_string());
+                changed = config_path::set_yaml_path(&mut as_text, key, text)?;
+                let config = validate_user_config_value(&as_text).map_err(|_| refused)?;
+                root = as_text;
+                config
+            }
+        };
         if let (Some(before), true) = (before, changed) {
-            let after = validate_user_config_value(&root)?;
             config_update::check_provider_routes(&before, &after).map_err(|_| {
                 ConfigError::ValidationError(format!(
                     "{key} would send a saved provider credential to another destination; \
@@ -255,6 +266,15 @@ fn scalar_yaml_value(value: &str) -> serde_yaml::Value {
         _ => {}
     }
     if let Ok(n) = trimmed.parse::<i64>() {
+        return serde_yaml::Value::Number(n.into());
+    }
+    // A float holds 15 digits exactly. A longer decimal, such as a message
+    // timestamp, stays text so that no digit is lost.
+    let digits = trimmed.bytes().filter(u8::is_ascii_digit).count();
+    let is_plain = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.'));
+    if let (true, Ok(n)) = (is_plain && digits <= 15, trimmed.parse::<f64>()) {
         return serde_yaml::Value::Number(n.into());
     }
     serde_yaml::Value::String(value.to_string())

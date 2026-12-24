@@ -319,6 +319,90 @@ fn config_set_handles_blank_files_and_preserves_bytes_on_validation_error() {
 }
 
 #[test]
+fn config_set_stores_a_value_in_the_type_its_setting_takes() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.yaml");
+    for (key, value) in [
+        ("agent.max_session_cost_usd", "2.50"),
+        ("agent.coding_context", "off"),
+        ("display.tool_progress", "off"),
+        ("delegation.model", "4.10"),
+        ("platforms.telegram.home_channel", "-1001234567890"),
+        ("platforms.telegram.enabled", "on"),
+        ("max_turns", "32"),
+    ] {
+        set_user_config_value(home.path(), key, value).unwrap();
+    }
+    let config = load_user_config_file(&path).unwrap();
+    assert_eq!(config.agent.max_session_cost_usd, Some(2.5));
+    assert_eq!(config.agent.coding_context, "off");
+    assert_eq!(config.display.tool_progress.as_deref(), Some("off"));
+    assert_eq!(config.delegation.model.as_deref(), Some("4.10"));
+    let telegram = &config.platforms["telegram"];
+    assert_eq!(telegram.home_channel.as_deref(), Some("-1001234567890"));
+    assert!(telegram.enabled);
+    assert_eq!(config.max_turns, 32);
+
+    // A value that fits in no form is refused for what it looks like.
+    let before = std::fs::read(&path).unwrap();
+    for (value, reason) in [("abc", "string"), ("-2", "integer"), ("2.5", "floating point")] {
+        let error = set_user_config_value(home.path(), "max_turns", value).unwrap_err();
+        assert!(
+            matches!(&error, ConfigError::ParseError(message) if message.contains(reason)),
+            "{value}: {error}"
+        );
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn config_set_keeps_a_long_decimal_for_an_unknown_setting_as_text() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.yaml");
+    for (value, expected) in [
+        ("42", serde_json::json!(42)),
+        ("off", serde_json::json!(false)),
+        ("0.75", serde_json::json!(0.75)),
+        (" -0.5 ", serde_json::json!(-0.5)),
+        ("+1.5", serde_json::json!(1.5)),
+        ("123456789012.345", serde_json::json!(123456789012.345)),
+        ("1234567890123.456", serde_json::json!("1234567890123.456")),
+        ("1.2.3", serde_json::json!("1.2.3")),
+        ("1e5", serde_json::json!("1e5")),
+        ("inf", serde_json::json!("inf")),
+        ("-", serde_json::json!("-")),
+    ] {
+        set_user_config_value(home.path(), "future.value", value).unwrap();
+        let saved: serde_json::Value =
+            serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["future"]["value"], expected, "{value}");
+    }
+}
+
+#[test]
+fn config_set_text_repairs_a_setting_and_leaves_an_equal_one_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.yaml");
+    // Hand-written without quotes, `off` can reach the file as a boolean.
+    std::fs::write(&path, "display:\n  tool_progress: false\n").unwrap();
+    assert!(load_user_config_file(&path).is_err());
+    set_user_config_value(home.path(), "display.tool_progress", "off").unwrap();
+    let config = load_user_config_file(&path).unwrap();
+    assert_eq!(config.display.tool_progress.as_deref(), Some("off"));
+
+    let commented = "display:\n  tool_progress: 'off' # quiet\n";
+    std::fs::write(&path, commented).unwrap();
+    set_user_config_value(home.path(), "display.tool_progress", "off").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), commented);
+
+    // Neither form helps a file that another setting breaks.
+    let broken = "max_turns: many\n";
+    std::fs::write(&path, broken).unwrap();
+    assert!(set_user_config_value(home.path(), "future.flag", "off").is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+}
+
+#[test]
 fn config_save_reports_a_parent_path_that_is_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let parent = dir.path().join("blocked");
