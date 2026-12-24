@@ -199,8 +199,14 @@ async fn retry_regenerates_the_last_turn_and_persists_the_replacement() {
             .collect()
     }
 
+    fn system_prompts(messages: &[hermes_core::Message]) -> usize {
+        let built = hermes_agent::context::is_built_system_prompt;
+        messages.iter().filter(|msg| built(msg)).count()
+    }
+
     struct ReplyProvider {
         requests: StdMutex<Vec<Vec<(MessageRole, String)>>>,
+        system_prompts: StdMutex<Vec<usize>>,
     }
 
     #[async_trait::async_trait]
@@ -228,6 +234,8 @@ async fn retry_regenerates_the_last_turn_and_persists_the_replacement() {
         ) -> futures::stream::BoxStream<'static, Result<hermes_core::StreamChunk, AgentError>>
         {
             use futures::StreamExt;
+            let prompts = system_prompts(messages);
+            self.system_prompts.lock().unwrap().push(prompts);
             let mut requests = self.requests.lock().unwrap();
             requests.push(conversation(messages));
             let reply = match requests.len() {
@@ -258,6 +266,7 @@ async fn retry_regenerates_the_last_turn_and_persists_the_replacement() {
 
     let provider = Arc::new(ReplyProvider {
         requests: StdMutex::new(Vec::new()),
+        system_prompts: StdMutex::new(Vec::new()),
     });
     let mut app = build_minimal_test_app_with_state_root(hermes_home_dir());
     Arc::make_mut(&mut app.config).streaming.enabled = true;
@@ -298,10 +307,12 @@ async fn retry_regenerates_the_last_turn_and_persists_the_replacement() {
             with_question.to_vec()
         ]
     );
+    assert_eq!(*provider.system_prompts.lock().unwrap(), [1, 1, 1]);
     let persisted = load_session();
     let regenerated = expected_turns(REPLACEMENT);
     for messages in [&app.messages, &persisted] {
         assert_eq!(conversation(messages), regenerated);
+        assert_eq!(system_prompts(messages), 1);
     }
     let mut text_and_completion = Vec::new();
     while let Ok(event) = events.try_recv() {
@@ -1980,6 +1991,31 @@ fn test_compose_quorum_messages_coalesces_systems_before_user_messages() {
     assert!(control.contains("voter prompt"));
     assert_eq!(messages[2].content.as_deref(), Some("mission prompt"));
     assert_eq!(messages[3].content.as_deref(), Some("prior draft"));
+}
+
+#[test]
+fn quorum_messages_leave_out_the_last_runs_system_prompt() {
+    let prompt = hermes_agent::SystemPromptBuilder::new()
+        .with_personality(None)
+        .with_timestamp(Some("fixture"), None)
+        .build()
+        .to_string();
+    let messages = App::compose_quorum_messages(
+        Vec::new(),
+        vec![
+            hermes_core::Message::system(prompt),
+            hermes_core::Message::system("[SESSION_OBJECTIVE] map the river"),
+            hermes_core::Message::user("mission prompt"),
+        ],
+        None,
+    );
+    assert_eq!(
+        messages,
+        [
+            hermes_core::Message::system("[SESSION_OBJECTIVE] map the river"),
+            hermes_core::Message::user("mission prompt"),
+        ]
+    );
 }
 
 #[test]

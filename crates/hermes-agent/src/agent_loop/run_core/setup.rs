@@ -97,10 +97,14 @@ impl AgentLoop {
     fn install_messages_and_hints(
         &self,
         ctx: &mut ContextManager,
-        messages: Vec<Message>,
+        mut messages: Vec<Message>,
         tool_schemas: &[ToolSchema],
         prefill_end: usize,
     ) {
+        // The history may be an earlier run's result, which holds the prompt
+        // and hints that run added. Replace those with this run's.
+        let prompt = ctx.get_messages().first();
+        messages.retain(|m| Some(m) != prompt && !is_built_system_prompt(m));
         for msg in messages {
             ctx.add_message(msg);
         }
@@ -114,9 +118,11 @@ impl AgentLoop {
             objective_mode_system_hint(ctx.get_messages()),
             contextlattice_intelligence_system_hint(ctx.get_messages(), tool_schemas),
         ];
-        for hint in hints.into_iter().flatten() {
-            ctx.add_message(Message::system(hint));
-        }
+        let hints: Vec<Message> = hints.into_iter().flatten().map(Message::system).collect();
+        let mut history = ctx.get_messages_mut().split_off(prefill_end);
+        history.retain(|m| !hints.contains(m));
+        history.extend(hints);
+        ctx.get_messages_mut().append(&mut history);
         self.add_recovered_sub_agent_results(ctx, tool_schemas, prefill_end);
     }
 

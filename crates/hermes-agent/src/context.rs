@@ -1218,7 +1218,7 @@ impl SystemPromptBuilder {
     pub fn with_timestamp(mut self, model: Option<&str>, provider: Option<&str>) -> Self {
         let now = jiff::Zoned::now();
         let mut line = format!(
-            "Conversation started: {}",
+            "{TIMESTAMP_LABEL}{}",
             now.strftime("%A, %B %d, %Y %I:%M %p")
         );
         if let Some(m) = model {
@@ -1264,6 +1264,40 @@ impl Default for SystemPromptBuilder {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Starts the block that [`SystemPromptBuilder::with_timestamp`] adds.
+const TIMESTAMP_LABEL: &str = "Conversation started: ";
+
+/// How the blocks an agent run puts after the timestamp block start.
+const BLOCKS_AFTER_TIMESTAMP: [&str; 4] = [
+    "Session ID: ",
+    "You are powered by the model named ",
+    "You are a CLI AI Agent.",
+    "You are responding ",
+];
+
+/// Whether `message` is a system prompt an agent run built. Every run adds its
+/// own, so one that comes back with the history is a stale copy.
+///
+/// It must end like one: a host can merge the prompt and its own instructions
+/// into one message, and those must stay.
+pub fn is_built_system_prompt(message: &Message) -> bool {
+    let end = message
+        .content
+        .as_deref()
+        .filter(|_| message.role == MessageRole::System)
+        .and_then(|content| content.rsplit_once(TIMESTAMP_LABEL));
+    let Some((_, end)) = end else {
+        return false;
+    };
+    let mut blocks = end.split("\n\n");
+    blocks.next().is_some_and(|b| b.contains("\nModel: "))
+        && blocks.all(|b| {
+            BLOCKS_AFTER_TIMESTAMP
+                .iter()
+                .any(|start| b.starts_with(start))
+        })
 }
 
 include!("context/tests.rs");
