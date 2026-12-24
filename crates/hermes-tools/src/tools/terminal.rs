@@ -1683,7 +1683,7 @@ mod tests {
 
     #[test]
     fn format_command_output_for_command_normalizes_and_skips_rtk_double_compression() {
-        let long_out = (1..=80)
+        let long_out = (1..=300)
             .map(|i| format!("step {i} completed ok"))
             .collect::<Vec<_>>()
             .join("\n")
@@ -1694,7 +1694,7 @@ mod tests {
             stderr: "minor stderr\n".to_string(),
         };
         let norm = format_command_output_for_command("cargo build", &output);
-        assert!(norm.contains("showing 5 head, 10 tail"));
+        assert!(norm.contains("showing 120 head, 80 tail"));
         assert!(norm.contains("\n--- STDERR ---\nminor stderr\n"));
 
         let bypass = format_command_output_for_command("rtk cargo build", &output);
