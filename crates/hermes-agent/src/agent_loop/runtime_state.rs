@@ -210,6 +210,7 @@ pub(crate) fn classify_error(err: &str) -> ErrorClass {
         || status("500")
         || status("502")
         || status("503")
+        || status("529")
         || lower.contains("timeout")
         || lower.contains("connection")
         || lower.contains("disconnected")
@@ -366,6 +367,8 @@ enum StreamCollectOutcome {
     Complete(LlmResponse),
     Interrupted(LlmResponse),
     LifetimeExceeded(Duration),
+    /// It failed before any of the reply arrived, in a way a wait or another model may fix.
+    Refused(AgentError),
 }
 
 #[derive(Debug, Clone, Copy)]

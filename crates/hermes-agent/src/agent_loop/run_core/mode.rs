@@ -55,6 +55,32 @@ impl StreamDriver {
             usage: None,
         });
     }
+
+    /// Shows a reply that came whole as its stream would have: some callers read the turn's
+    /// text only from the stream.
+    fn emit_whole_reply(&self, agent: &AgentLoop, reply: &LlmResponse) {
+        let text = reply.message.content.as_deref().unwrap_or_default();
+        let text = crate::memory_manager::sanitize_context(text);
+        if !text.is_empty() {
+            if let Some(cb) = &agent.callbacks.on_stream_delta {
+                cb(&text);
+            }
+            (self.on_chunk)(StreamChunk {
+                delta: Some(hermes_core::StreamDelta {
+                    content: Some(text),
+                    tool_calls: None,
+                    extra: None,
+                }),
+                finish_reason: None,
+                usage: None,
+            });
+        }
+        (self.on_chunk)(StreamChunk {
+            delta: None,
+            finish_reason: reply.finish_reason.clone(),
+            usage: reply.usage.clone(),
+        });
+    }
 }
 
 fn emit_scrubbed_stream_chunk(
@@ -216,7 +242,7 @@ impl RunMode {
                 return call_streaming_attempt(agent, state, driver, params, llm_span).await;
             }
         }
-        call_blocking_attempt(agent, state, params).await
+        call_blocking_attempt(agent, state, params, None).await
     }
 }
 
@@ -262,6 +288,13 @@ async fn call_streaming_attempt(
         Ok(StreamCollectOutcome::Interrupted(partial)) => {
             handle_stream_interrupt(agent, state, partial, llm_span)
         }
+        Ok(StreamCollectOutcome::Refused(err)) => {
+            let outcome = call_blocking_attempt(agent, state, params, Some(err)).await;
+            if let LlmAttemptOutcome::Response(reply) = &outcome {
+                driver.emit_whole_reply(agent, reply);
+            }
+            outcome
+        }
         Err(e @ AgentError::Config(_)) => LlmAttemptOutcome::EarlyReturn(Err(e)),
         Err(e) => {
             let api_elapsed = params.api_start.elapsed().as_millis() as u64;
@@ -305,6 +338,7 @@ async fn call_blocking_attempt(
     agent: &AgentLoop,
     state: &mut RunLoopState,
     params: &LlmAttemptParams<'_>,
+    refused: Option<AgentError>,
 ) -> LlmAttemptOutcome {
     // The reminder goes in a copy, so stored history never holds it.
     let reminded = params.remind_to_answer.then(|| {
@@ -312,15 +346,16 @@ async fn call_blocking_attempt(
         AgentLoop::add_completion_reminder(ctx.get_messages_mut());
         ctx
     });
-    match agent
-        .call_llm_with_retry(
-            reminded.as_ref().unwrap_or(&state.ctx),
-            &state.tool_schemas,
-            params.turn_runtime_route,
-            params.max_tokens,
-        )
-        .await
-    {
+    let ctx = reminded.as_ref().unwrap_or(&state.ctx);
+    let (tools, route) = (&state.tool_schemas, params.turn_runtime_route);
+    let reply = if refused.is_some() {
+        Box::pin(agent.call_llm_after_refusal(ctx, tools, route, params.max_tokens, refused)).await
+    } else {
+        agent
+            .call_llm_with_retry(ctx, tools, route, params.max_tokens)
+            .await
+    };
+    match reply {
         Ok(r) => LlmAttemptOutcome::Response(r),
         Err(AgentError::Interrupted { .. }) => {
             LlmAttemptOutcome::EarlyReturn(Ok(state.graceful_interrupt(agent)))
