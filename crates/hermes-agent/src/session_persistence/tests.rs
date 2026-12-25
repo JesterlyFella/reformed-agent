@@ -1747,6 +1747,22 @@ fn delete_session_ends_on_a_parent_cycle() {
     assert!(session_parents(&sp).is_empty());
 }
 
+#[test]
+fn delete_session_reports_database_delete_errors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sp = SessionPersistence::new(tmp.path());
+    store_lineage(&sp, &[("gone", None, None)]);
+    let conn = rusqlite::Connection::open(&sp.db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER block_message_delete BEFORE DELETE ON messages \
+         BEGIN SELECT RAISE(ABORT, 'blocked'); END;",
+    )
+    .unwrap();
+
+    let err = sp.delete_session("gone").unwrap_err().to_string();
+    assert!(err.contains("Failed to delete session data"), "{err}");
+}
+
 /// Archives one tool result for each session; returns the archive folder.
 fn archive_a_result_for(home: &Path, sessions: &[&str]) -> PathBuf {
     use crate::context::tool_result_prune::{prune_tool_results, PRUNED_SUBDIR};
