@@ -1761,6 +1761,9 @@ fn delete_session_reports_database_delete_errors() {
 
     let err = sp.delete_session("gone").unwrap_err().to_string();
     assert!(err.contains("Failed to delete session data"), "{err}");
+
+    let empty = rusqlite::Connection::open_in_memory().unwrap();
+    assert!(SessionPersistence::with_compacted_transcripts(&empty, "gone").is_err());
 }
 
 /// Archives one tool result for each session; returns the archive folder.

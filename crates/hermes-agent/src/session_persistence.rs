@@ -1549,13 +1549,13 @@ impl SessionPersistence {
         session_id: &str,
     ) -> rusqlite::Result<Vec<String>> {
         use rusqlite::OptionalExtension;
-        let mut parent_of = conn.prepare(
-            "SELECT p.id, c.model_config FROM sessions c
-             JOIN sessions p ON p.id = c.parent_session_id
-             WHERE c.id = ?1 AND p.end_reason = 'compression' AND NOT EXISTS (
-                 SELECT 1 FROM sessions o WHERE o.parent_session_id = p.id AND o.id <> c.id
-             )",
-        )?;
+        const COMPACTED_PARENT_SQL: &str = "\
+            SELECT p.id, c.model_config FROM sessions c \
+            JOIN sessions p ON p.id = c.parent_session_id \
+            WHERE c.id = ?1 AND p.end_reason = 'compression' AND NOT EXISTS ( \
+                SELECT 1 FROM sessions o WHERE o.parent_session_id = p.id AND o.id <> c.id \
+            )";
+        let mut parent_of = conn.prepare(COMPACTED_PARENT_SQL)?;
         let mut ids = Vec::new();
         let mut next = Some(session_id.to_string());
         // A corrupt parent cycle ends at the first id it repeats.
